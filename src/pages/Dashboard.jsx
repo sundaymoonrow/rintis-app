@@ -555,7 +555,10 @@ function PlanCard({ split, onEditPayday }) {
 }
 
 function FixedBillsMini({ bills, fixedBills, envelopes, onToggle, onNavigate }) {
-  const paidCount = fixedBills.filter((bill) => bill.paid).length
+  const visibleBills = bills.filter((bill) => bill.amount > 0)
+  const paidCount = visibleBills.filter(
+    (bill) => fixedBills.find((item) => item.id === bill.id)?.paid,
+  ).length
   return (
     <section className="card p-5">
       <div className="flex items-start justify-between">
@@ -564,17 +567,17 @@ function FixedBillsMini({ bills, fixedBills, envelopes, onToggle, onNavigate }) 
           <h3 className="mt-1.5 text-sm font-bold text-white">Bereskan yang wajib</h3>
         </div>
         <span className="font-tabular chip border-indigo/20 bg-indigo/[0.08] text-indigo-soft">
-          {paidCount}/{bills.length} lunas
+          {visibleBills.length ? `${paidCount}/${visibleBills.length} lunas` : 'Belum diatur'}
         </span>
       </div>
 
       <div className="mt-3.5 space-y-1">
-        {bills.length === 0 && (
+        {visibleBills.length === 0 && (
           <p className="rounded-xl border border-dashed border-white/[0.08] px-3 py-4 text-center text-[10px] text-ink-500">
-            Belum ada tagihan pasti. Kamu bisa menambahkannya lewat Atur Uang Saku.
+            Belum ada tagihan pasti. Isi pos contoh lewat Atur Uang Saku.
           </p>
         )}
-        {bills.map((bill) => {
+        {visibleBills.map((bill) => {
           const Icon = getBillIcon(bill.iconKey)
           const paid = fixedBills.find((item) => item.id === bill.id)?.paid
           const envelope = envelopes.find((item) => item.id === bill.id)

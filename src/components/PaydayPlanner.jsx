@@ -84,8 +84,14 @@ function TimingToggle({ value, onChange, label }) {
   )
 }
 
-function MiniAmount({ value, onChange, ariaLabel }) {
-  return (
+const fallbackName = (item, index, prefix) => {
+  const example = String(item.placeholder || '')
+    .replace(/^mis\.\s*/i, '')
+    .trim()
+  return example || `${prefix} ${index + 1}`
+}
+
+function MiniAmount({ value, onChange, ariaLabel }) {  return (
     <div className="relative">
       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-ink-500">
         Rp
@@ -245,16 +251,24 @@ export function PaydayPlanner({
     }
     const cleanPlan = {
       ...draft,
-      fixedBills: draft.fixedBills.map((bill, index) => ({
-        ...bill,
-        name: bill.name.trim() || `Pengeluaran ${index + 1}`,
-        amount: Math.max(0, bill.amount),
-      })),
-      pockets: draft.pockets.map((pocket, index) => ({
-        ...pocket,
-        name: pocket.name.trim() || `Pos ${index + 1}`,
-        amount: Math.max(0, pocket.amount),
-      })),
+      fixedBills: draft.fixedBills.map((bill, index) => {
+        const amount = Math.max(0, bill.amount)
+        const name = bill.name.trim()
+        return {
+          ...bill,
+          name: name || (amount > 0 ? fallbackName(bill, index, 'Pengeluaran') : ''),
+          amount,
+        }
+      }),
+      pockets: draft.pockets.map((pocket, index) => {
+        const amount = Math.max(0, pocket.amount)
+        const name = pocket.name.trim()
+        return {
+          ...pocket,
+          name: name || (amount > 0 ? fallbackName(pocket, index, 'Pos') : ''),
+          amount,
+        }
+      }),
     }
     onConfirm({ amount, plan: cleanPlan })
   }
@@ -351,7 +365,9 @@ export function PaydayPlanner({
                     {isReset ? 'Sesuaikan uang sakumu' : 'Mulai dari uang sakumu'}
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-ink-400">
-                    Semua pos bisa diubah. Sesuaikan dengan kebutuhanmu.
+                    {isReset
+                      ? 'Semua pos bisa diubah. Sesuaikan dengan kebutuhanmu.'
+                      : 'Pos contoh sudah disiapkan dengan nama dan nominal kosong. Isi sesuai kebutuhanmu.'}
                   </p>
                 </div>
                 <div className="hidden h-11 w-11 shrink-0 place-items-center rounded-2xl border border-emerald/20 bg-emerald/10 text-emerald-soft sm:grid">
@@ -466,7 +482,9 @@ export function PaydayPlanner({
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-white">Pengeluaran Pasti</p>
                         <p className="mt-0.5 text-[10px] text-ink-500">
-                          {draft.fixedBills.length} pos · pilih waktu keluarnya
+                          {split.fixedTotal > 0
+                            ? `${draft.fixedBills.length} pos · pilih waktu keluarnya`
+                            : `${draft.fixedBills.length} pos contoh · isi nama & nominal`}
                         </p>
                       </div>
                     </div>
@@ -519,7 +537,7 @@ export function PaydayPlanner({
                               value={bill.name}
                               maxLength={40}
                               onChange={(event) => updateBill(bill.id, { name: event.target.value })}
-                              placeholder="Nama pos, mis. Kos"
+                              placeholder={bill.placeholder || 'Nama pos, mis. Kos'}
                               aria-label="Nama pengeluaran pasti"
                               className="min-w-0 flex-1 bg-transparent text-[11px] font-bold text-white outline-none placeholder:font-medium placeholder:text-ink-600"
                             />
@@ -608,7 +626,7 @@ export function PaydayPlanner({
                             onChange={(event) =>
                               updatePocket(pocket.id, { name: event.target.value })
                             }
-                            placeholder="mis. Dana darurat"
+                            placeholder={pocket.placeholder || 'mis. Dana darurat'}
                             aria-label="Nama pos tambahan"
                             className="min-w-0 flex-1 bg-transparent text-[11px] font-bold text-white outline-none placeholder:font-medium placeholder:text-ink-600"
                           />
@@ -742,8 +760,10 @@ export function PaydayPlanner({
                     {formatRupiah(split.dayOneCash)}
                   </p>
                   <p className="mt-0.5 text-[8.5px] font-medium leading-relaxed text-ink-500">
-                    Tabungan {formatRupiah(split.savings)} + {split.itemCounts.upfront} pos
-                    langsung
+                    Tabungan {formatRupiah(split.savings)}
+                    {split.itemCounts.upfront > 0
+                      ? ` + ${split.itemCounts.upfront} pos langsung`
+                      : ' · belum ada pos langsung'}
                   </p>
                 </div>
                 <div className="rounded-xl border border-gold/15 bg-gold/[0.045] px-3.5 py-2.5">
@@ -759,7 +779,9 @@ export function PaydayPlanner({
                       ? `Termasuk ${split.itemCounts.weekly} pos mingguan · bebas ${formatRupiah(
                           split.weekly,
                         )}/minggu`
-                      : 'Semua pos dibayar di hari pertama'}
+                      : split.itemCounts.upfront > 0
+                        ? 'Semua pos dibayar di hari pertama'
+                        : 'Belum ada pos yang diisi'}
                   </p>
                 </div>
               </div>

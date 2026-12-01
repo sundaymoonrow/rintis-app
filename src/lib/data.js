@@ -53,14 +53,16 @@ export const getTimingLabel = (value) =>
 export const getBillIcon = (key) =>
   BILL_ICONS.find((option) => option.key === key)?.icon || ReceiptText
 
+// Example positions have empty names and nominals; placeholders only guide first-time users.
 export const DEFAULT_PLAN = {
   savingsPercent: 25,
   weeksPerMonth: 4,
   fixedBills: [
     {
       id: 'school-meals',
-      name: 'Makan sekolah',
-      amount: 400_000,
+      name: '',
+      placeholder: 'mis. Makan sekolah',
+      amount: 0,
       iconKey: 'utensils',
       tint: 'emerald',
       note: '22 hari sekolah',
@@ -68,8 +70,9 @@ export const DEFAULT_PLAN = {
     },
     {
       id: 'fuel',
-      name: 'Bensin rutin',
-      amount: 120_000,
+      name: '',
+      placeholder: 'mis. Bensin rutin',
+      amount: 0,
       iconKey: 'bike',
       tint: 'indigo',
       note: '4x isi bensin',
@@ -77,8 +80,9 @@ export const DEFAULT_PLAN = {
     },
     {
       id: 'quota',
-      name: 'Kuota & iCloud',
-      amount: 150_000,
+      name: '',
+      placeholder: 'mis. Kuota & iCloud',
+      amount: 0,
       iconKey: 'signal',
       tint: 'gold',
       note: 'Internet bulanan',
@@ -108,7 +112,8 @@ export const normalizePlan = (plan) => {
     weeksPerMonth: Number(source.weeksPerMonth) === 5 ? 5 : 4,
     fixedBills: rawBills.map((bill, index) => ({
       id: String(bill?.id || uid()),
-      name: String(bill?.name || `Pengeluaran ${index + 1}`).slice(0, 40),
+      name: String(bill?.name || '').slice(0, 40),
+      placeholder: String(bill?.placeholder || '').slice(0, 40),
       amount: toAmount(bill?.amount),
       iconKey: BILL_ICONS.some((option) => option.key === bill?.iconKey)
         ? bill.iconKey
@@ -121,7 +126,8 @@ export const normalizePlan = (plan) => {
     })),
     pockets: rawPockets.map((pocket, index) => ({
       id: String(pocket?.id || uid()),
-      name: String(pocket?.name || `Pos ${index + 1}`).slice(0, 40),
+      name: String(pocket?.name || '').slice(0, 40),
+      placeholder: String(pocket?.placeholder || '').slice(0, 40),
       amount: toAmount(pocket?.amount),
       color: POCKET_COLORS.includes(pocket?.color)
         ? pocket.color
@@ -157,30 +163,34 @@ export const normalizeCategoryName = (value) =>
 export const getEnvelopeList = (plan) => {
   const normalized = normalizePlan(plan)
   return [
-    ...normalized.fixedBills.map((bill) => ({
-      id: bill.id,
-      name: bill.name,
-      amount: bill.amount,
-      timing: bill.timing,
-      kind: 'bill',
-      iconKey: bill.iconKey,
-      icon: getBillIcon(bill.iconKey),
-      color: TINT_HEX[bill.tint] || TINT_HEX.indigo,
-      bg: TINT_SOFT[bill.tint] || TINT_SOFT.indigo,
-      note: bill.note,
-    })),
-    ...normalized.pockets.map((pocket) => ({
-      id: pocket.id,
-      name: pocket.name,
-      amount: pocket.amount,
-      timing: pocket.timing,
-      kind: 'pocket',
-      iconKey: 'coins',
-      icon: Coins,
-      color: pocket.color,
-      bg: `${pocket.color}1F`,
-      note: 'Pos tambahan',
-    })),
+    ...normalized.fixedBills
+      .filter((bill) => bill.amount > 0)
+      .map((bill, index) => ({
+        id: bill.id,
+        name: bill.name || `Pengeluaran ${index + 1}`,
+        amount: bill.amount,
+        timing: bill.timing,
+        kind: 'bill',
+        iconKey: bill.iconKey,
+        icon: getBillIcon(bill.iconKey),
+        color: TINT_HEX[bill.tint] || TINT_HEX.indigo,
+        bg: TINT_SOFT[bill.tint] || TINT_SOFT.indigo,
+        note: bill.note,
+      })),
+    ...normalized.pockets
+      .filter((pocket) => pocket.amount > 0)
+      .map((pocket, index) => ({
+        id: pocket.id,
+        name: pocket.name || `Pos ${index + 1}`,
+        amount: pocket.amount,
+        timing: pocket.timing,
+        kind: 'pocket',
+        iconKey: 'coins',
+        icon: Coins,
+        color: pocket.color,
+        bg: `${pocket.color}1F`,
+        note: 'Pos tambahan',
+      })),
   ]
 }
 
@@ -395,10 +405,18 @@ export const getSplit = (allowance, plan) => {
   const variable = Math.max(0, income - allocated)
 
   // Timing decides when money must be ready: day 1 or spread across the weeks.
-  const upfrontBills = fixedBills.filter((bill) => bill.timing !== 'weekly')
-  const weeklyBills = fixedBills.filter((bill) => bill.timing === 'weekly')
-  const upfrontPockets = pockets.filter((pocket) => pocket.timing !== 'weekly')
-  const weeklyPockets = pockets.filter((pocket) => pocket.timing === 'weekly')
+  const upfrontBills = fixedBills.filter(
+    (bill) => bill.amount > 0 && bill.timing !== 'weekly',
+  )
+  const weeklyBills = fixedBills.filter(
+    (bill) => bill.amount > 0 && bill.timing === 'weekly',
+  )
+  const upfrontPockets = pockets.filter(
+    (pocket) => pocket.amount > 0 && pocket.timing !== 'weekly',
+  )
+  const weeklyPockets = pockets.filter(
+    (pocket) => pocket.amount > 0 && pocket.timing === 'weekly',
+  )
   const sum = (items) => items.reduce((total, item) => total + item.amount, 0)
   const upfrontBillsTotal = sum(upfrontBills)
   const upfrontPocketsTotal = sum(upfrontPockets)

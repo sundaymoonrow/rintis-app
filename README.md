@@ -18,7 +18,7 @@ npm run preview  # pratinjau hasil build
 
 ## Fitur
 
-- **Onboarding / Payday Splitter** — uang saku default Rp 1.200.000 dibagi otomatis: 25% tabungan, Rp 670.000 tagihan pasti, sisanya anggaran variabel per minggu.
+- **Onboarding / Payday Splitter** — uang saku default Rp 1.200.000 dengan 25% tabungan. Tiga baris contoh (makan sekolah, bensin, kuota & iCloud) tampil dengan nama dan nominal kosong sebagai placeholder, jadi kamu mengisi sendiri kebutuhanmu sebelum mengaktifkan rencana.
 - **Atur Uang Saku sepenuhnya bisa dikustom** — geser persentase tabungan (0–60%), ubah nama & nominal tiap pengeluaran pasti, hapus/tambah pos (maks. 12), tambah **pos tambahan** di luar 3 kategori utama (maks. 6, mis. dana darurat/investasi), dan pilih bagi 4 atau 5 minggu. Tiap pos juga bisa ditandai **Hari 1** (langsung dipotong di awal bulan) atau **Mingguan** (dibagi otomatis ke jatah tiap minggu). Alokasi berlebih diblokir dengan peringatan nominal.
 - **Dashboard** — safe-to-spend tracker (hijau → kuning → merah) dengan info jatah mingguan vs pos mingguan, ringkasan "Keluar hari 1", quick log yang memotong saldo pos kategori, checklist tagihan beserta sisa saldonya, grafik pengeluaran bebas, dan bonus ke Path.
 - **Savings Path** — 5 level dengan target, hadiah, state terkunci/aktif/tercapai, serta modal perayaan LEVEL UP.

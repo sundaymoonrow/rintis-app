@@ -316,8 +316,10 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
     [cycleTransactions],
   )
 
-  const bills = state.plan.fixedBills
-  const paidBills = state.fixedBills.filter((bill) => bill.paid).length
+  const bills = state.plan.fixedBills.filter((bill) => bill.amount > 0)
+  const paidBills = bills.filter(
+    (bill) => state.fixedBills.find((item) => item.id === bill.id)?.paid,
+  ).length
   const billEnvelopes = finance.cycleEnvelopes.filter((envelope) => envelope.kind === 'bill')
   const spentAmount = billEnvelopes.reduce((sum, envelope) => sum + envelope.spent, 0)
   const fixedTotal = finance.splitTotals.fixedTotal
@@ -366,7 +368,7 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
         <SummaryCard
           icon={ReceiptText}
           label="Tagihan pasti"
-          value={`${paidBills}/${bills.length} lunas`}
+          value={bills.length ? `${paidBills}/${bills.length} lunas` : 'Belum diatur'}
           meta={`${formatRupiah(spentAmount)} terpakai`}
           tone="indigo"
         />
