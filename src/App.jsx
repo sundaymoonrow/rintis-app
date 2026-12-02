@@ -9,15 +9,17 @@ import {
   getLevelOverview,
   getSplit,
   getTone,
+  getWalletTotal,
   getWeekInfo,
   matchEnvelope,
   normalizePlan,
+  normalizeWallets,
   summarizeEnvelopes,
   uid,
 } from './lib/data'
 import { NAV_ITEMS, Sidebar, MobileHeader, BottomNav } from './components/Layout'
 import { PaydayPlanner } from './components/PaydayPlanner'
-import { BonusModal, LevelUpModal } from './components/Modals'
+import { BonusModal, LevelUpModal, PaydayIncomeModal, TransferModal } from './components/Modals'
 import { Toast } from './components/ui'
 import { Dashboard } from './pages/Dashboard'
 import { SavingsPath } from './pages/SavingsPath'
@@ -31,12 +33,18 @@ const loadState = () => {
     const saved = JSON.parse(raw)
     const defaults = createDefaultState()
     const plan = normalizePlan(saved.plan || defaults.plan)
+    const wallets = normalizeWallets(saved.wallets ?? defaults.wallets)
+    const paydayWalletId = wallets.some((wallet) => wallet.id === saved.paydayWalletId)
+      ? saved.paydayWalletId
+      : wallets[0].id
     const paidSource = Array.isArray(saved.fixedBills) ? saved.fixedBills : []
     return {
       ...defaults,
       ...saved,
-      version: 4,
+      version: 5,
       plan,
+      wallets,
+      paydayWalletId,
       fixedBills: plan.fixedBills.map((bill) => ({
         id: bill.id,
         paid: Boolean(paidSource.find((item) => item.id === bill.id)?.paid),
@@ -58,6 +66,8 @@ export default function App() {
   const [state, setState] = useState(loadState)
   const [activeTab, setActiveTab] = useState(getInitialTab)
   const [paydayOpen, setPaydayOpen] = useState(false)
+  const [incomeOpen, setIncomeOpen] = useState(false)
+  const [transferOpen, setTransferOpen] = useState(false)
   const [bonusOpen, setBonusOpen] = useState(false)
   const [levelUp, setLevelUp] = useState(null)
   const [toast, setToast] = useState(null)
@@ -142,16 +152,31 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [])
 
-  const applyPayday = ({ amount, plan }) => {
+  const applyPayday = ({ amount, plan, wallets, paydayWalletId }) => {
     const nextPlan = normalizePlan(plan)
+    const nextWallets = normalizeWallets(wallets)
     const nextSplit = getSplit(amount, nextPlan)
+    const targetId = nextWallets.some((wallet) => wallet.id === paydayWalletId)
+      ? paydayWalletId
+      : nextWallets[0].id
+    const targetWallet = nextWallets.find((wallet) => wallet.id === targetId)
     const isFirstPlan = !state.onboardingDone
+    const netIncome = Math.max(0, amount - nextSplit.savings)
+    const fundedWallets = isFirstPlan
+      ? nextWallets.map((wallet) =>
+          wallet.id === targetId
+            ? { ...wallet, balance: wallet.balance + netIncome }
+            : wallet,
+        )
+      : nextWallets
     const now = Date.now()
     setState((previous) => ({
       ...previous,
       onboardingDone: true,
       allowance: amount,
       plan: nextPlan,
+      wallets: fundedWallets,
+      paydayWalletId: targetId,
       savings: isFirstPlan ? nextSplit.savings : previous.savings,
       fixedBills: nextPlan.fixedBills.map((bill) => ({ id: bill.id, paid: false })),
       cycleStartedAt: now,
@@ -160,33 +185,126 @@ export default function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     notify(
       isFirstPlan
-        ? `Rencana aktif. ${formatRupiah(nextSplit.savings)} masuk Path, ${formatRupiah(
-            nextSplit.dayOneCash,
-          )} keluar di hari pertama.`
-        : `Rencana diperbarui. ${formatRupiah(
-            nextSplit.dayOneCash,
-          )} disiapkan di hari pertama, sisanya dibagi ${nextSplit.weeksPerMonth} minggu.`,
+        ? `Rencana aktif. ${formatRupiah(netIncome)} masuk ${targetWallet.name}, ${formatRupiah(
+            nextSplit.savings,
+          )} ke Path.`
+        : `Rencana diperbarui. Saldo ${nextWallets.length} wallet tersimpan.`,
     )
   }
 
-  const logExpense = ({ amount, category, envelopeId = null, note }) => {
+  const creditPayday = (walletId) => {
+    const splitNow = getSplit(state.allowance, state.plan)
+    const target =
+      state.wallets.find((wallet) => wallet.id === walletId) ||
+      state.wallets.find((wallet) => wallet.id === state.paydayWalletId) ||
+      state.wallets[0]
+    if (!target) return
+    const netIncome = Math.max(0, state.allowance - splitNow.savings)
+    setState((previous) => ({
+      ...previous,
+      wallets: normalizeWallets(
+        previous.wallets.map((wallet) =>
+          wallet.id === target.id
+            ? { ...wallet, balance: wallet.balance + netIncome }
+            : wallet,
+        ),
+      ),
+      paydayWalletId: target.id,
+      savings: previous.savings + splitNow.savings,
+      fixedBills: previous.plan.fixedBills.map((bill) => ({ id: bill.id, paid: false })),
+      cycleStartedAt: Date.now(),
+    }))
+    setIncomeOpen(false)
+    notify(
+      `Uang saku masuk. ${formatRupiah(netIncome)} ke ${target.name}, ${formatRupiah(
+        splitNow.savings,
+      )} ke Path. Siklus baru dimulai.`,
+    )
+  }
+
+  const transferWallet = ({ fromWalletId, toWalletId, amount, note }) => {
+    const value = Math.round(Number(amount) || 0)
+    const from = state.wallets.find((wallet) => wallet.id === fromWalletId)
+    const to = state.wallets.find((wallet) => wallet.id === toWalletId)
+    if (!from || !to || from.id === to.id || value <= 0) {
+      notify(
+        'Transfer belum lengkap. Pilih dua wallet berbeda dan isi nominal positif.',
+        'warning',
+      )
+      return
+    }
+    if (value > from.balance) {
+      notify(
+        `Saldo ${from.name} tidak cukup. Maksimal ${formatRupiah(
+          Math.max(0, from.balance),
+        )}.`,
+        'warning',
+      )
+      return
+    }
+    const transaction = {
+      id: uid(),
+      type: 'transfer',
+      title: note || `Transfer ${from.name} → ${to.name}`,
+      category: 'Transfer',
+      walletId: from.id,
+      walletName: from.name,
+      toWalletId: to.id,
+      toWalletName: to.name,
+      amount: value,
+      date: new Date().toISOString(),
+    }
+    setState((previous) => {
+      const source = previous.wallets.find((wallet) => wallet.id === from.id)
+      if (!source || source.balance < value) return previous
+      return {
+        ...previous,
+        transactions: [transaction, ...previous.transactions],
+        wallets: previous.wallets.map((wallet) => {
+          if (wallet.id === from.id) return { ...wallet, balance: wallet.balance - value }
+          if (wallet.id === to.id) return { ...wallet, balance: wallet.balance + value }
+          return wallet
+        }),
+      }
+    })
+    setTransferOpen(false)
+    notify(
+      `${formatRupiah(value)} pindah dari ${from.name} ke ${to.name}. ${to.name} kini ${formatRupiah(
+        to.balance + value,
+      )}.`,
+    )
+  }
+
+  const logExpense = ({ amount, category, envelopeId = null, note, walletId }) => {
     const envelope = envelopeId
       ? finance.cycleEnvelopes.find((item) => item.id === envelopeId)
       : null
     const remainingAfter = envelope ? envelope.remaining - amount : null
     const freeOverspend = !envelope && amount > finance.safeToSpend
+    const wallet =
+      state.wallets.find((item) => item.id === walletId) ||
+      state.wallets.find((item) => item.id === state.paydayWalletId) ||
+      state.wallets[0]
+    const walletAfter = wallet ? wallet.balance - amount : null
     const transaction = {
       id: uid(),
       type: 'expense',
       title: note || category,
       category,
       envelopeId: envelope ? envelope.id : null,
+      walletId: wallet?.id || null,
+      walletName: wallet?.name || '',
       amount,
       date: new Date().toISOString(),
     }
     setState((previous) => ({
       ...previous,
       transactions: [transaction, ...previous.transactions],
+      wallets: wallet
+        ? previous.wallets.map((item) =>
+            item.id === wallet.id ? { ...item, balance: item.balance - amount } : item,
+          )
+        : previous.wallets,
     }))
     if (envelope && remainingAfter < 0) {
       notify(
@@ -206,8 +324,19 @@ export default function App() {
         `${formatRupiah(amount)} tercatat. Jatah bebasmu lewat ${formatRupiah(amount - finance.safeToSpend)}.`,
         'warning',
       )
+    } else if (wallet && walletAfter < 0) {
+      notify(
+        `${formatRupiah(amount)} tercatat. Saldo ${wallet.name} jadi minus ${formatRupiah(
+          Math.abs(walletAfter),
+        )}. Koreksi saldo lewat Atur Uang Saku.`,
+        'warning',
+      )
     } else {
-      notify(`${formatRupiah(amount)} tercatat di ${category}.`)
+      notify(
+        `${formatRupiah(amount)} tercatat di ${category}${
+          wallet ? ` · ${wallet.name}` : ''
+        }.`,
+      )
     }
   }
 
@@ -298,11 +427,15 @@ export default function App() {
       notify('Jatah bebas mingguanmu belum cukup untuk membeli ini.', 'warning')
       return
     }
+    const wallet =
+      state.wallets.find((entry) => entry.id === state.paydayWalletId) || state.wallets[0]
     const transaction = {
       id: uid(),
       type: 'expense',
       title: `Beli ${item.name}`,
       category: 'Wishlist',
+      walletId: wallet?.id || null,
+      walletName: wallet?.name || '',
       amount: item.price,
       date: new Date().toISOString(),
     }
@@ -310,21 +443,38 @@ export default function App() {
       ...previous,
       wishlist: previous.wishlist.filter((wish) => wish.id !== item.id),
       transactions: [transaction, ...previous.transactions],
+      wallets: wallet
+        ? previous.wallets.map((entry) =>
+            entry.id === wallet.id
+              ? { ...entry, balance: entry.balance - item.price }
+              : entry,
+          )
+        : previous.wallets,
     }))
-    notify(`Selamat! ${item.name} resmi jadi milikmu.`, 'success')
+    notify(
+      `Selamat! ${item.name} resmi jadi milikmu${
+        wallet ? ` · dibayar dari ${wallet.name}` : ''
+      }.`,
+      'success',
+    )
   }
 
   const savingsOverview = useMemo(() => getLevelOverview(state.savings), [state.savings])
+  const walletTotal = useMemo(() => getWalletTotal(state.wallets), [state.wallets])
 
   const pages = {
     dashboard: (
       <Dashboard
         state={state}
         finance={finance}
+        wallets={state.wallets}
+        paydayWalletId={state.paydayWalletId}
         onLogExpense={logExpense}
         onToggleBill={toggleBill}
         onOpenBonus={() => setBonusOpen(true)}
         onEditPayday={() => setPaydayOpen(true)}
+        onPaydayIncome={() => setIncomeOpen(true)}
+        onTransfer={() => setTransferOpen(true)}
         onNavigate={handleNavigate}
       />
     ),
@@ -366,6 +516,7 @@ export default function App() {
         allowance={state.allowance}
         split={split}
         savings={state.savings}
+        walletTotal={walletTotal}
         level={savingsOverview.levelNumber}
         onEditPayday={() => setPaydayOpen(true)}
       />
@@ -387,6 +538,8 @@ export default function App() {
           mode="onboarding"
           initialAllowance={state.allowance}
           initialPlan={state.plan}
+          initialWallets={state.wallets}
+          initialPaydayWalletId={state.paydayWalletId}
           isOpen
           onConfirm={applyPayday}
         />
@@ -397,11 +550,31 @@ export default function App() {
           mode="reset"
           initialAllowance={state.allowance}
           initialPlan={state.plan}
+          initialWallets={state.wallets}
+          initialPaydayWalletId={state.paydayWalletId}
           isOpen={paydayOpen}
           onConfirm={applyPayday}
           onClose={() => setPaydayOpen(false)}
         />
       )}
+
+      <PaydayIncomeModal
+        open={incomeOpen}
+        onClose={() => setIncomeOpen(false)}
+        allowance={state.allowance}
+        savings={getSplit(state.allowance, state.plan).savings}
+        wallets={state.wallets}
+        paydayWalletId={state.paydayWalletId}
+        onConfirm={creditPayday}
+      />
+
+      <TransferModal
+        open={transferOpen}
+        onClose={() => setTransferOpen(false)}
+        wallets={state.wallets}
+        paydayWalletId={state.paydayWalletId}
+        onConfirm={transferWallet}
+      />
 
       <BonusModal
         open={bonusOpen}

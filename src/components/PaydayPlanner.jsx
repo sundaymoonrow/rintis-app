@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowRight,
   CalendarClock,
+  CalendarDays,
   Check,
   ChevronRight,
   Coins,
@@ -16,6 +17,7 @@ import {
   Sparkles,
   Target,
   Trash2,
+  Wallet,
   WalletCards,
   X,
 } from 'lucide-react'
@@ -24,13 +26,24 @@ import {
   BILL_TIMINGS,
   BILL_TINTS,
   DEFAULT_ALLOWANCE,
+  DEFAULT_DAY_WEEKDAYS,
   MIN_ALLOWANCE,
   POCKET_COLORS,
+  WALLET_COLORS,
+  WALLET_TYPES,
+  WEEKDAY_LABELS,
+  buildMonthCalendar,
+  countActiveDays,
   formatNumber,
   formatRupiah,
   getBillIcon,
+  getDailyShare,
   getSplit,
+  getWalletIcon,
+  getWalletTotal,
+  isDayActive,
   normalizePlan,
+  normalizeWallets,
   uid,
 } from '../lib/data'
 import { CurrencyInput, Logo } from './ui'
@@ -38,6 +51,7 @@ import { CurrencyInput, Logo } from './ui'
 const PRESETS = [1_000_000, 1_200_000, 1_500_000, 2_000_000]
 const MAX_BILLS = 12
 const MAX_POCKETS = 6
+const MAX_WALLETS = 8
 
 const TINT_CLASS = {
   emerald: 'border-emerald/20 bg-emerald/10 text-emerald-soft',
@@ -91,7 +105,149 @@ const fallbackName = (item, index, prefix) => {
   return example || `${prefix} ${index + 1}`
 }
 
-function MiniAmount({ value, onChange, ariaLabel }) {  return (
+function DayAllocation({ item, amount, onPatch }) {
+  const [open, setOpen] = useState(false)
+  const calendar = useMemo(() => buildMonthCalendar(new Date()), [])
+  const weekdays = item.dayWeekdays || DEFAULT_DAY_WEEKDAYS
+  const offDates = item.dayOffDates || []
+  const count = countActiveDays(calendar, weekdays, offDates)
+  const daily = getDailyShare(amount, count)
+  const today = new Date()
+  const todayCell =
+    today.getFullYear() === calendar.year && today.getMonth() === calendar.month
+      ? calendar.cells.find((cell) => cell && cell.day === today.getDate())
+      : null
+
+  const toggleWeekday = (weekday) => {
+    const next = weekdays.includes(weekday)
+      ? weekdays.filter((day) => day !== weekday)
+      : [...weekdays, weekday]
+    onPatch({ dayWeekdays: next })
+  }
+
+  const toggleDate = (cell) => {
+    if (!cell || !weekdays.includes(cell.weekday)) return
+    const isOff = offDates.includes(cell.key)
+    onPatch({
+      dayOffDates: isOff
+        ? offDates.filter((key) => key !== cell.key)
+        : [...offDates, cell.key],
+    })
+  }
+
+  return (
+    <div className="mt-2 rounded-xl border border-emerald/12 bg-emerald/[0.035] px-2.5 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={Boolean(item.dayMode)}
+          onClick={() => onPatch({ dayMode: !item.dayMode })}
+          className={`flex items-center gap-1 rounded-[6px] border px-1.5 py-1 text-[8.5px] font-bold transition ${
+            item.dayMode
+              ? 'border-emerald/30 bg-emerald/15 text-emerald-soft'
+              : 'border-white/[0.06] bg-white/[0.02] text-ink-500 hover:text-ink-200'
+          }`}
+        >
+          <CalendarDays className="h-2.5 w-2.5" />
+          Bagi per hari
+        </button>
+        {item.dayMode && (
+          <>
+            <span className="font-tabular text-[8.5px] font-semibold text-ink-500">
+              {count > 0
+                ? amount > 0
+                  ? `${count} hari · ${formatRupiah(daily)}/hari`
+                  : `${count} hari sekolah`
+                : 'Belum ada hari aktif'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen((value) => !value)}
+              className="ml-auto text-[8.5px] font-bold text-emerald-soft transition hover:text-white"
+            >
+              {open ? 'Tutup kalender' : 'Atur kalender'}
+            </button>
+          </>
+        )}
+      </div>
+
+      {item.dayMode && open && (
+        <div className="mt-2 border-t border-emerald/10 pt-2">
+          <div className="flex flex-wrap gap-1">
+            {WEEKDAY_LABELS.map((day) => {
+              const active = weekdays.includes(day.value)
+              return (
+                <button
+                  key={day.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleWeekday(day.value)}
+                  className={`rounded-md border px-1.5 py-1 text-[8px] font-bold transition ${
+                    active
+                      ? 'border-emerald/30 bg-emerald/12 text-emerald-soft'
+                      : 'border-white/[0.06] bg-white/[0.02] text-ink-500 hover:text-ink-200'
+                  }`}
+                >
+                  {day.short}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="mt-2 grid grid-cols-7 gap-1">
+            {WEEKDAY_LABELS.map((day) => (
+              <span
+                key={`head-${day.value}`}
+                className="text-center text-[7px] font-bold uppercase tracking-wide text-ink-600"
+              >
+                {day.short}
+              </span>
+            ))}
+            {calendar.cells.map((cell, index) => {
+              if (!cell) return <span key={`blank-${index}`} />
+              const inPattern = weekdays.includes(cell.weekday)
+              const active = isDayActive(cell, weekdays, offDates)
+              const isToday = todayCell?.key === cell.key
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  disabled={!inPattern}
+                  onClick={() => toggleDate(cell)}
+                  aria-pressed={active}
+                  title={
+                    inPattern
+                      ? active
+                        ? 'Klik untuk tandai libur'
+                        : 'Klik untuk aktifkan lagi'
+                      : 'Hari ini tidak masuk pola mingguan'
+                  }
+                  className={`font-tabular h-6 w-full rounded-[5px] border text-[8.5px] font-bold transition ${
+                    active
+                      ? 'border-emerald/25 bg-emerald/12 text-emerald-soft'
+                      : inPattern
+                        ? 'border-coral/20 bg-coral/[0.06] text-coral-soft/80'
+                        : 'border-white/[0.03] bg-white/[0.01] text-ink-600'
+                  } ${isToday ? 'ring-1 ring-white/30' : ''}`}
+                >
+                  {cell.day}
+                </button>
+              )
+            })}
+          </div>
+
+          <p className="mt-2 text-[8px] leading-relaxed text-ink-500">
+            <span className="font-bold text-ink-300">{calendar.label}</span> · {count} hari
+            aktif. Klik tanggal untuk menandai libur, klik lagi untuk mengaktifkan.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MiniAmount({ value, onChange, ariaLabel }) {
+  return (
     <div className="relative">
       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-ink-500">
         Rp
@@ -116,20 +272,36 @@ export function PaydayPlanner({
   mode = 'onboarding',
   initialAllowance = DEFAULT_ALLOWANCE,
   initialPlan,
+  initialWallets,
+  initialPaydayWalletId,
   onConfirm,
   onClose,
   isOpen = true,
 }) {
   const [amount, setAmount] = useState(initialAllowance)
   const [draft, setDraft] = useState(() => normalizePlan(initialPlan))
+  const [wallets, setWallets] = useState(() => normalizeWallets(initialWallets))
+  const [paydayWalletId, setPaydayWalletId] = useState(() => {
+    const list = normalizeWallets(initialWallets)
+    return list.some((wallet) => wallet.id === initialPaydayWalletId)
+      ? initialPaydayWalletId
+      : list[0].id
+  })
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (!isOpen) return
+    const nextWallets = normalizeWallets(initialWallets)
     setAmount(initialAllowance || DEFAULT_ALLOWANCE)
     setDraft(normalizePlan(initialPlan))
+    setWallets(nextWallets)
+    setPaydayWalletId(
+      nextWallets.some((wallet) => wallet.id === initialPaydayWalletId)
+        ? initialPaydayWalletId
+        : nextWallets[0].id,
+    )
     setError('')
-  }, [isOpen, initialAllowance, initialPlan])
+  }, [isOpen, initialAllowance, initialPlan, initialWallets, initialPaydayWalletId])
 
   if (!isOpen) return null
 
@@ -176,6 +348,9 @@ export function PaydayPlanner({
             tint: BILL_TINTS[index % BILL_TINTS.length],
             note: 'Pos buatanmu',
             timing: 'upfront',
+            dayMode: false,
+            dayWeekdays: [...DEFAULT_DAY_WEEKDAYS],
+            dayOffDates: [],
           },
         ],
       }
@@ -215,6 +390,9 @@ export function PaydayPlanner({
             amount: 0,
             color: POCKET_COLORS[index % POCKET_COLORS.length],
             timing: 'upfront',
+            dayMode: false,
+            dayWeekdays: [...DEFAULT_DAY_WEEKDAYS],
+            dayOffDates: [],
           },
         ],
       }
@@ -234,6 +412,41 @@ export function PaydayPlanner({
     setDraft((previous) => ({ ...previous, weeksPerMonth: weeks }))
     setError('')
   }
+
+  const updateWallet = (id, patch) => {
+    setWallets((previous) =>
+      previous.map((wallet) => (wallet.id === id ? { ...wallet, ...patch } : wallet)),
+    )
+    setError('')
+  }
+
+  const addWallet = () => {
+    if (wallets.length >= MAX_WALLETS) return
+    const index = wallets.length
+    const wallet = {
+      id: uid(),
+      name: '',
+      type: 'bank',
+      color: WALLET_COLORS[index % WALLET_COLORS.length],
+      balance: 0,
+    }
+    setWallets((previous) => [...previous, wallet])
+    setError('')
+  }
+
+  const removeWallet = (id) => {
+    if (wallets.length <= 1) return
+    const next = wallets.filter((wallet) => wallet.id !== id)
+    setWallets(next)
+    if (paydayWalletId === id) setPaydayWalletId(next[0].id)
+    setError('')
+  }
+
+  const walletTotal = getWalletTotal(wallets)
+  const netIncome = Math.max(0, amount - split.savings)
+  const targetWallet =
+    wallets.find((wallet) => wallet.id === paydayWalletId) || wallets[0]
+  const walletAfterIncome = walletTotal + (isReset ? 0 : netIncome)
 
   const submit = (event) => {
     event.preventDefault()
@@ -270,7 +483,16 @@ export function PaydayPlanner({
         }
       }),
     }
-    onConfirm({ amount, plan: cleanPlan })
+    const cleanWallets = normalizeWallets(wallets)
+    const targetId = cleanWallets.some((wallet) => wallet.id === paydayWalletId)
+      ? paydayWalletId
+      : cleanWallets[0].id
+    onConfirm({
+      amount,
+      plan: cleanPlan,
+      wallets: cleanWallets,
+      paydayWalletId: targetId,
+    })
   }
 
   return createPortal(
@@ -366,8 +588,8 @@ export function PaydayPlanner({
                   </h2>
                   <p className="mt-1.5 text-xs leading-relaxed text-ink-400">
                     {isReset
-                      ? 'Semua pos bisa diubah. Sesuaikan dengan kebutuhanmu.'
-                      : 'Pos contoh sudah disiapkan dengan nama dan nominal kosong. Isi sesuai kebutuhanmu.'}
+                      ? 'Semua pos dan saldo wallet bisa diubah. Sesuaikan dengan kebutuhanmu.'
+                      : 'Pos contoh sudah disiapkan dengan nama dan nominal kosong. Lengkapi saldo wallet dan hari sekolahmu.'}
                   </p>
                 </div>
                 <div className="hidden h-11 w-11 shrink-0 place-items-center rounded-2xl border border-emerald/20 bg-emerald/10 text-emerald-soft sm:grid">
@@ -411,6 +633,164 @@ export function PaydayPlanner({
                       {formatRupiah(preset)}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Wallets */}
+              <div className="mt-5 rounded-2xl border border-gold/15 bg-gold/[0.035] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gold/12 text-gold-soft">
+                      <Wallet className="h-[18px] w-[18px]" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white">Uang kamu sekarang</p>
+                      <p className="mt-0.5 text-[10px] text-ink-500">
+                        {isReset
+                          ? 'Saldo riil tiap wallet, bisa kamu koreksi.'
+                          : 'Sisa saldo sebelum uang saku masuk.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="font-tabular text-sm font-extrabold text-gold-soft">
+                      {formatRupiah(walletTotal)}
+                    </p>
+                    <p className="text-[9px] font-semibold text-ink-500">{wallets.length} wallet</p>
+                  </div>
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  {wallets.map((wallet) => {
+                    const Icon = getWalletIcon(wallet.type)
+                    return (
+                      <div
+                        key={wallet.id}
+                        className="rounded-xl border border-white/[0.055] bg-[#0B1220]/55 p-2.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg"
+                            style={{
+                              backgroundColor: `${wallet.color}1F`,
+                              color: wallet.color,
+                            }}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </span>
+                          <input
+                            type="text"
+                            value={wallet.name}
+                            maxLength={24}
+                            onChange={(event) =>
+                              updateWallet(wallet.id, { name: event.target.value })
+                            }
+                            placeholder="Nama wallet, mis. BCA"
+                            aria-label="Nama wallet"
+                            className="min-w-0 flex-1 bg-transparent text-[11px] font-bold text-white outline-none placeholder:font-medium placeholder:text-ink-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeWallet(wallet.id)}
+                            disabled={wallets.length <= 1}
+                            aria-label={`Hapus ${wallet.name || 'wallet'}`}
+                            className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-500 transition hover:bg-coral/10 hover:text-coral-soft disabled:cursor-not-allowed disabled:opacity-30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="mt-2 flex items-center gap-2">
+                          <select
+                            value={wallet.type}
+                            onChange={(event) =>
+                              updateWallet(wallet.id, { type: event.target.value })
+                            }
+                            aria-label={`Jenis ${wallet.name || 'wallet'}`}
+                            className="h-8 rounded-lg border border-white/[0.07] bg-[#0E1626] px-2 text-[9.5px] font-bold text-ink-300 outline-none transition focus:border-emerald/40"
+                          >
+                            {WALLET_TYPES.map((option) => (
+                              <option key={option.key} value={option.key}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="ml-auto text-[8px] font-semibold uppercase tracking-wide text-ink-500">
+                            Saldo
+                          </span>
+                          <div className="w-[104px]">
+                            <MiniAmount
+                              value={wallet.balance}
+                              onChange={(value) =>
+                                updateWallet(wallet.id, { balance: value })
+                              }
+                              ariaLabel={`Saldo ${wallet.name || 'wallet'}`}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addWallet}
+                  disabled={wallets.length >= MAX_WALLETS}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-gold/25 bg-gold/[0.03] py-2 text-[10px] font-bold text-gold-soft transition hover:border-gold/40 hover:bg-gold/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Tambah wallet
+                </button>
+
+                <div className="mt-2.5 border-t border-gold/10 pt-2.5">
+                  <p className="mb-1.5 text-[9px] font-semibold text-ink-500">
+                    Uang saku masuk ke
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {wallets.map((wallet) => {
+                      const active = (targetWallet?.id || '') === wallet.id
+                      return (
+                        <button
+                          key={wallet.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setPaydayWalletId(wallet.id)}
+                          className={`rounded-lg border px-2 py-1 text-[9px] font-bold transition ${
+                            active
+                              ? 'border-emerald/30 bg-emerald/12 text-emerald-soft'
+                              : 'border-white/[0.06] bg-white/[0.02] text-ink-500 hover:text-ink-200'
+                          }`}
+                        >
+                          {wallet.name || 'Wallet'}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {isReset ? (
+                    <p className="mt-2 text-[8.5px] leading-relaxed text-ink-500">
+                      Saldo tidak ditambah otomatis saat menyimpan. Gunakan tombol
+                      <span className="font-bold text-ink-300"> Uang saku masuk </span>
+                      di Dashboard saat uang sakumu turun.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mt-2 text-[8.5px] leading-relaxed text-ink-500">
+                        Setelah aktif,{' '}
+                        <span className="font-bold text-gold-soft">
+                          {formatRupiah(netIncome)}
+                        </span>{' '}
+                        masuk {targetWallet?.name || 'wallet'} (setelah{' '}
+                        {formatRupiah(split.savings)} ke Path).
+                      </p>
+                      <div className="mt-1 flex items-center justify-between text-[9px] font-semibold">
+                        <span className="text-ink-500">Total setelah uang saku masuk</span>
+                        <span className="font-tabular text-gold-soft">
+                          {formatRupiah(walletAfterIncome)}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -564,6 +944,11 @@ export function PaydayPlanner({
                               />
                             </div>
                           </div>
+                          <DayAllocation
+                            item={bill}
+                            amount={bill.amount}
+                            onPatch={(patch) => updateBill(bill.id, patch)}
+                          />
                         </div>
                       )
                     })}
@@ -653,6 +1038,11 @@ export function PaydayPlanner({
                             />
                           </div>
                         </div>
+                        <DayAllocation
+                          item={pocket}
+                          amount={pocket.amount}
+                          onPatch={(patch) => updatePocket(pocket.id, patch)}
+                        />
                       </div>
                     ))}
                   </div>

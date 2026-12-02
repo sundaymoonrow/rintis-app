@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Banknote,
   Bike,
   BookOpen,
@@ -7,6 +8,7 @@ import {
   Coffee,
   GraduationCap,
   Home,
+  Landmark,
   PiggyBank,
   ReceiptText,
   ShieldCheck,
@@ -39,6 +41,77 @@ export const BILL_ICONS = [
 
 export const BILL_TINTS = ['emerald', 'indigo', 'gold', 'coral']
 export const POCKET_COLORS = ['#38BDF8', '#A78BFA', '#FB7185', '#FBBF24']
+export const WALLET_COLORS = ['#60A5FA', '#2DD4BF', '#FBBF24', '#A78BFA', '#FB7185', '#34D399']
+
+export const WALLET_TYPES = [
+  { key: 'bank', label: 'Bank', icon: Landmark },
+  { key: 'cash', label: 'Cash', icon: Banknote },
+  { key: 'ewallet', label: 'E-wallet', icon: Smartphone },
+]
+
+export const getWalletIcon = (key) =>
+  WALLET_TYPES.find((option) => option.key === key)?.icon || Landmark
+
+export const getWalletTypeLabel = (key) =>
+  WALLET_TYPES.find((option) => option.key === key)?.label || 'Bank'
+
+export const DEFAULT_WALLETS = [
+  { id: 'wallet-bca', name: 'BCA', type: 'bank', color: '#60A5FA', balance: 0 },
+  { id: 'wallet-bri', name: 'BRI', type: 'bank', color: '#2DD4BF', balance: 0 },
+  { id: 'wallet-cash', name: 'Uang Cash', type: 'cash', color: '#FBBF24', balance: 0 },
+]
+
+export const createDefaultWallets = () => DEFAULT_WALLETS.map((wallet) => ({ ...wallet }))
+
+// Wallets are the real money you hold, so balances are allowed to go negative
+// when an expense is logged before the user corrects the starting balance.
+export const normalizeWallets = (wallets) => {
+  const source = Array.isArray(wallets) ? wallets : []
+  const list = source.length ? source : DEFAULT_WALLETS
+  return list.slice(0, 8).map((wallet, index) => ({
+    id: String(wallet?.id || `wallet-${index + 1}`),
+    name: String(wallet?.name || '').trim().slice(0, 24) || `Wallet ${index + 1}`,
+    type: WALLET_TYPES.some((option) => option.key === wallet?.type)
+      ? wallet.type
+      : 'bank',
+    color: /^#[0-9a-f]{6}$/i.test(String(wallet?.color || ''))
+      ? wallet.color
+      : WALLET_COLORS[index % WALLET_COLORS.length],
+    balance: Math.round(Number(wallet?.balance) || 0),
+  }))
+}
+
+export const getWalletTotal = (wallets) =>
+  normalizeWallets(wallets).reduce((total, wallet) => total + wallet.balance, 0)
+
+export const DEFAULT_DAY_WEEKDAYS = [1, 2, 3, 4, 5]
+
+export const WEEKDAY_LABELS = [
+  { value: 1, short: 'Sen', label: 'Senin' },
+  { value: 2, short: 'Sel', label: 'Selasa' },
+  { value: 3, short: 'Rab', label: 'Rabu' },
+  { value: 4, short: 'Kam', label: 'Kamis' },
+  { value: 5, short: 'Jum', label: 'Jumat' },
+  { value: 6, short: 'Sab', label: 'Sabtu' },
+  { value: 0, short: 'Min', label: 'Minggu' },
+]
+
+export const normalizeWeekdays = (value) => {
+  if (!Array.isArray(value)) return [...DEFAULT_DAY_WEEKDAYS]
+  const unique = [...new Set(value.map(Number).filter((day) => day >= 0 && day <= 6))]
+  return unique.sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+}
+
+export const normalizeOffDates = (value) => {
+  if (!Array.isArray(value)) return []
+  return [
+    ...new Set(
+      value
+        .map((key) => String(key))
+        .filter((key) => /^\d{4}-\d{2}-\d{2}$/.test(key)),
+    ),
+  ].slice(0, 62)
+}
 
 export const BILL_TIMINGS = [
   { key: 'upfront', label: 'Hari 1', caption: 'Dipotong langsung di awal bulan' },
@@ -53,6 +126,50 @@ export const getTimingLabel = (value) =>
 export const getBillIcon = (key) =>
   BILL_ICONS.find((option) => option.key === key)?.icon || ReceiptText
 
+export const toDateKey = (date) => {
+  const current = new Date(date)
+  return `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(
+    current.getDate(),
+  ).padStart(2, '0')}`
+}
+
+// Calendar grid starts on Monday so "hari sekolah" reads naturally for students.
+export const buildMonthCalendar = (date = new Date()) => {
+  const base = new Date(date)
+  const year = base.getFullYear()
+  const month = base.getMonth()
+  const first = new Date(year, month, 1)
+  const offset = (first.getDay() + 6) % 7
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const cells = Array.from({ length: offset }, () => null)
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const current = new Date(year, month, day)
+    cells.push({ day, weekday: current.getDay(), key: toDateKey(current) })
+  }
+  return {
+    year,
+    month,
+    daysInMonth,
+    cells,
+    label: new Intl.DateTimeFormat('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    }).format(first),
+  }
+}
+
+export const isDayActive = (cell, weekdays = DEFAULT_DAY_WEEKDAYS, offDates = []) =>
+  Boolean(cell) && weekdays.includes(cell.weekday) && !offDates.includes(cell.key)
+
+export const countActiveDays = (
+  calendar,
+  weekdays = DEFAULT_DAY_WEEKDAYS,
+  offDates = [],
+) => calendar.cells.filter((cell) => isDayActive(cell, weekdays, offDates)).length
+
+export const getDailyShare = (amount, count) =>
+  count > 0 ? Math.round(Math.max(0, Number(amount) || 0) / count) : 0
+
 // Example positions have empty names and nominals; placeholders only guide first-time users.
 export const DEFAULT_PLAN = {
   savingsPercent: 25,
@@ -65,8 +182,11 @@ export const DEFAULT_PLAN = {
       amount: 0,
       iconKey: 'utensils',
       tint: 'emerald',
-      note: '22 hari sekolah',
+      note: 'Hari sekolah',
       timing: 'weekly',
+      dayMode: true,
+      dayWeekdays: [1, 2, 3, 4, 5],
+      dayOffDates: [],
     },
     {
       id: 'fuel',
@@ -123,6 +243,9 @@ export const normalizePlan = (plan) => {
         : BILL_TINTS[index % BILL_TINTS.length],
       note: String(bill?.note || 'Pos buatanmu').slice(0, 60),
       timing: normalizeTiming(bill?.timing),
+      dayMode: Boolean(bill?.dayMode),
+      dayWeekdays: normalizeWeekdays(bill?.dayWeekdays),
+      dayOffDates: normalizeOffDates(bill?.dayOffDates),
     })),
     pockets: rawPockets.map((pocket, index) => ({
       id: String(pocket?.id || uid()),
@@ -133,6 +256,9 @@ export const normalizePlan = (plan) => {
         ? pocket.color
         : POCKET_COLORS[index % POCKET_COLORS.length],
       timing: normalizeTiming(pocket?.timing),
+      dayMode: Boolean(pocket?.dayMode),
+      dayWeekdays: normalizeWeekdays(pocket?.dayWeekdays),
+      dayOffDates: normalizeOffDates(pocket?.dayOffDates),
     })),
   }
 }
@@ -160,8 +286,21 @@ export const normalizeCategoryName = (value) =>
     .replace(/\s+/g, ' ')
 
 // Every plan position is an envelope: its nominal is the balance for that category.
-export const getEnvelopeList = (plan) => {
+export const getEnvelopeList = (plan, monthDate = new Date()) => {
   const normalized = normalizePlan(plan)
+  const calendar = buildMonthCalendar(monthDate)
+  const dayInfo = (item) => {
+    const dayCount = item.dayMode
+      ? countActiveDays(calendar, item.dayWeekdays, item.dayOffDates)
+      : 0
+    return {
+      dayMode: item.dayMode,
+      dayWeekdays: item.dayWeekdays,
+      dayOffDates: item.dayOffDates,
+      dayCount,
+      dailyAmount: item.dayMode ? getDailyShare(item.amount, dayCount) : 0,
+    }
+  }
   return [
     ...normalized.fixedBills
       .filter((bill) => bill.amount > 0)
@@ -176,6 +315,7 @@ export const getEnvelopeList = (plan) => {
         color: TINT_HEX[bill.tint] || TINT_HEX.indigo,
         bg: TINT_SOFT[bill.tint] || TINT_SOFT.indigo,
         note: bill.note,
+        ...dayInfo(bill),
       })),
     ...normalized.pockets
       .filter((pocket) => pocket.amount > 0)
@@ -190,12 +330,13 @@ export const getEnvelopeList = (plan) => {
         color: pocket.color,
         bg: `${pocket.color}1F`,
         note: 'Pos tambahan',
+        ...dayInfo(pocket),
       })),
   ]
 }
 
-export const buildEnvelopeIndex = (plan) => {
-  const envelopes = getEnvelopeList(plan)
+export const buildEnvelopeIndex = (plan, monthDate = new Date()) => {
+  const envelopes = getEnvelopeList(plan, monthDate)
   return {
     envelopes,
     byId: new Map(envelopes.map((envelope) => [envelope.id, envelope])),
@@ -230,6 +371,10 @@ export const summarizeEnvelopes = (index, transactions, since = 0) => {
       ...envelope,
       spent,
       remaining,
+      dailyRemaining:
+        envelope.dayMode && envelope.dayCount > 0
+          ? Math.round(remaining / envelope.dayCount)
+          : 0,
       over: remaining < 0,
       progress:
         envelope.amount > 0
@@ -357,6 +502,11 @@ export const EXPENSE_META = {
   },
   'Tagihan tetap': {
     icon: ReceiptText,
+    color: '#818CF8',
+    bg: 'rgba(99,102,241,.14)',
+  },
+  Transfer: {
+    icon: ArrowLeftRight,
     color: '#818CF8',
     bg: 'rgba(99,102,241,.14)',
   },
@@ -524,12 +674,15 @@ export const uid = () =>
 
 export const createDefaultState = () => {
   const plan = createDefaultPlan()
+  const wallets = createDefaultWallets()
   return {
-    version: 4,
+    version: 5,
     onboardingDone: false,
     allowance: DEFAULT_ALLOWANCE,
     savings: 300_000,
     plan,
+    wallets,
+    paydayWalletId: wallets[0].id,
     fixedBills: plan.fixedBills.map((bill) => ({ id: bill.id, paid: false })),
     transactions: [],
     wishlist: [],

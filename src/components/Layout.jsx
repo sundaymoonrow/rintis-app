@@ -7,6 +7,7 @@ import {
   Settings2,
   ShieldCheck,
   Target,
+  Wallet,
 } from 'lucide-react'
 import { formatRupiah } from '../lib/data'
 import { Logo } from './ui'
@@ -18,7 +19,16 @@ export const NAV_ITEMS = [
   { id: 'wishlist', label: 'Wishlist & Investasi', short: 'Wishlist', icon: Target },
 ]
 
-export function Sidebar({ activeTab, onNavigate, allowance, split, savings, level, onEditPayday }) {
+export function Sidebar({
+  activeTab,
+  onNavigate,
+  allowance,
+  split,
+  savings,
+  walletTotal,
+  level,
+  onEditPayday,
+}) {
   return (
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-[272px] flex-col border-r border-white/[0.055] bg-[#0A0E17]/85 px-5 pb-5 pt-7 backdrop-blur-xl lg:flex">
       <div className="px-2">
@@ -153,6 +163,20 @@ export function Sidebar({ activeTab, onNavigate, allowance, split, savings, leve
             </div>
             <span className="font-tabular text-[11px] font-bold text-emerald-soft">
               {formatRupiah(savings)}
+            </span>
+          </div>
+
+          <div className="mt-2 flex items-center justify-between rounded-xl border border-white/[0.055] bg-[#0B1220]/70 px-3 py-2.5">
+            <div className="flex items-center gap-2">
+              <Wallet className="h-3.5 w-3.5 text-gold-soft" />
+              <span className="text-[10px] font-semibold text-ink-400">Saldo wallet</span>
+            </div>
+            <span
+              className={`font-tabular text-[11px] font-bold ${
+                walletTotal < 0 ? 'text-coral-soft' : 'text-gold-soft'
+              }`}
+            >
+              {formatRupiah(walletTotal)}
             </span>
           </div>
         </div>

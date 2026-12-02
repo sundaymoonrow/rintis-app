@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   CalendarClock,
   Check,
@@ -28,6 +29,7 @@ import { EmptyState, ProgressBar } from '../components/ui'
 const FILTERS = [
   { id: 'all', label: 'Semua' },
   { id: 'expense', label: 'Pengeluaran' },
+  { id: 'transfer', label: 'Transfer' },
   { id: 'savings', label: 'Tabungan' },
 ]
 
@@ -110,6 +112,11 @@ function FixedBillRow({ bill, paid, envelope, onToggle }) {
               ? `Lewat ${formatRupiah(Math.abs(remaining))}`
               : `Sisa ${formatRupiah(remaining)}`}
           </span>
+          {bill.dayMode && envelope?.dayCount > 0 && (
+            <span className="rounded bg-emerald/10 px-1 py-0.5 text-[7px] font-extrabold uppercase tracking-wide text-emerald-soft">
+              {envelope.dayCount} hari · {formatRupiah(envelope.dailyAmount)}/hari
+            </span>
+          )}
           <span className="min-w-0 truncate">{paid ? 'Sudah dibayar' : bill.note}</span>
         </span>
         <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-white/[0.055]">
@@ -333,7 +340,9 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
         if (!normalized) return true
         return (
           transaction.title.toLowerCase().includes(normalized) ||
-          transaction.category.toLowerCase().includes(normalized)
+          transaction.category.toLowerCase().includes(normalized) ||
+          (transaction.walletName || '').toLowerCase().includes(normalized) ||
+          (transaction.toWalletName || '').toLowerCase().includes(normalized)
         )
       })
       .sort((a, b) => new Date(b.date) - new Date(a.date))
@@ -525,9 +534,11 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
             {filteredTransactions.map((transaction) => {
               const meta = EXPENSE_META[transaction.category] || EXPENSE_META.Wishlist
               const isSaving = transaction.type === 'savings'
-              const envelope = isSaving
-                ? null
-                : matchEnvelope(finance.envelopeIndex, transaction)
+              const isTransfer = transaction.type === 'transfer'
+              const envelope =
+                isSaving || isTransfer
+                  ? null
+                  : matchEnvelope(finance.envelopeIndex, transaction)
               const visual = envelope
                 ? { icon: envelope.icon, color: envelope.color, bg: envelope.bg }
                 : meta
@@ -551,7 +562,12 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
                           Tabungan
                         </span>
                       )}
-                      {!isSaving && (
+                      {isTransfer && (
+                        <span className="rounded bg-indigo/10 px-1.5 py-0.5 text-[7px] font-extrabold uppercase tracking-wide text-indigo-soft">
+                          Transfer
+                        </span>
+                      )}
+                      {!isSaving && !isTransfer && (
                         <span
                           className="rounded px-1.5 py-0.5 text-[7px] font-extrabold uppercase tracking-wide"
                           style={
@@ -567,21 +583,33 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
                       )}
                     </div>
                     <p className="mt-0.5 text-[9.5px] font-medium text-ink-500">
-                      {transaction.category} · {formatShortDate(transaction.date)} · {formatTime(transaction.date)}
+                      {isTransfer
+                        ? `${transaction.walletName} → ${transaction.toWalletName}`
+                        : transaction.category}
+                      {!isTransfer && transaction.walletName
+                        ? ` · ${transaction.walletName}`
+                        : ''}{' '}
+                      · {formatShortDate(transaction.date)} · {formatTime(transaction.date)}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {isSaving ? (
                       <ArrowDownLeft className="h-3.5 w-3.5 text-emerald" />
+                    ) : isTransfer ? (
+                      <ArrowLeftRight className="h-3.5 w-3.5 text-indigo" />
                     ) : (
                       <ArrowUpRight className="h-3.5 w-3.5 text-ink-600" />
                     )}
                     <p
                       className={`font-tabular text-[11px] font-extrabold ${
-                        isSaving ? 'text-emerald-soft' : 'text-ink-100'
+                        isSaving
+                          ? 'text-emerald-soft'
+                          : isTransfer
+                            ? 'text-indigo-soft'
+                            : 'text-ink-100'
                       }`}
                     >
-                      {isSaving ? '+' : '−'}
+                      {isSaving ? '+' : isTransfer ? '' : '−'}
                       {formatRupiah(transaction.amount)}
                     </p>
                   </div>

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   CalendarClock,
@@ -31,6 +33,8 @@ import {
   getLevelOverview,
   getSplit,
   getTimingLabel,
+  getWalletIcon,
+  getWalletTypeLabel,
   matchEnvelope,
   normalizeCategoryName,
 } from '../lib/data'
@@ -70,6 +74,105 @@ const TONE = {
 }
 
 const DAY_LABELS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
+
+function WalletStrip({ wallets, paydayWalletId, onPaydayIncome, onEditPayday, onTransfer }) {
+  const total = wallets.reduce((sum, wallet) => sum + wallet.balance, 0)
+  return (
+    <section className="card relative mt-6 overflow-hidden p-4 sm:p-5">
+      <div className="pointer-events-none absolute -right-12 -top-16 h-40 w-40 rounded-full bg-gold/[0.08] blur-3xl" />
+      <div className="relative flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="eyebrow">Uang riil kamu</p>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <p
+              className={`font-tabular font-display text-[26px] font-bold tracking-tight ${
+                total < 0 ? 'text-coral-soft' : 'text-white'
+              }`}
+            >
+              {formatRupiah(total)}
+            </p>
+            <span className="text-[10px] font-medium text-ink-500">
+              di {wallets.length} wallet
+            </span>
+          </div>
+          <p className="mt-1 max-w-md text-[10px] leading-relaxed text-ink-500">
+            Saldo awal ditambah uang saku yang sudah masuk. Setiap pengeluaran memotong
+            wallet yang kamu pilih.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onEditPayday}
+            className="btn-secondary h-9 px-3 text-[10px]"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            Atur wallet
+          </button>
+          <button
+            type="button"
+            onClick={onTransfer}
+            disabled={wallets.length < 2}
+            className="btn-secondary h-9 px-3 text-[10px] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            Transfer
+          </button>
+          <button
+            type="button"
+            onClick={onPaydayIncome}
+            className="btn-primary h-9 px-3 text-[10px]"
+          >
+            <ArrowDownLeft className="h-3.5 w-3.5" />
+            Uang saku masuk
+          </button>
+        </div>
+      </div>
+
+      <div className="relative mt-4 grid gap-2 sm:grid-cols-3">
+        {wallets.map((wallet) => {
+          const Icon = getWalletIcon(wallet.type)
+          const primary = wallet.id === paydayWalletId
+          return (
+            <div
+              key={wallet.id}
+              className={`rounded-2xl border px-3 py-2.5 ${
+                primary
+                  ? 'border-emerald/20 bg-emerald/[0.045]'
+                  : 'border-white/[0.055] bg-white/[0.025]'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-lg"
+                  style={{ backgroundColor: `${wallet.color}1F`, color: wallet.color }}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[10.5px] font-bold text-ink-100">
+                    {wallet.name}
+                  </p>
+                  <p className="truncate text-[8px] font-semibold uppercase tracking-wide text-ink-500">
+                    {getWalletTypeLabel(wallet.type)}
+                    {primary ? ' · tujuan uang saku' : ''}
+                  </p>
+                </div>
+              </div>
+              <p
+                className={`font-tabular mt-2 text-sm font-extrabold ${
+                  wallet.balance < 0 ? 'text-coral-soft' : 'text-white'
+                }`}
+              >
+                {formatRupiah(wallet.balance)}
+              </p>
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
 
 function SafeToSpendCard({ finance, split, onViewWeek }) {
   const tone = TONE[finance.tone]
@@ -261,10 +364,22 @@ function LevelMiniCard({ savings, onNavigate }) {
   )
 }
 
-function QuickLogCard({ onLog, safeToSpend, envelopes }) {
+function QuickLogCard({ onLog, safeToSpend, envelopes, wallets = [], paydayWalletId }) {
   const [amount, setAmount] = useState(0)
   const [note, setNote] = useState('')
+  const [selectedWalletId, setSelectedWalletId] = useState(paydayWalletId)
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!wallets.some((wallet) => wallet.id === selectedWalletId)) {
+      setSelectedWalletId(
+        wallets.find((wallet) => wallet.id === paydayWalletId)?.id || wallets[0]?.id || '',
+      )
+    }
+  }, [wallets, paydayWalletId, selectedWalletId])
+
+  const selectedWallet =
+    wallets.find((wallet) => wallet.id === selectedWalletId) || wallets[0]
 
   const options = useMemo(() => {
     const envelopeOptions = envelopes.map((envelope) => ({
@@ -278,6 +393,9 @@ function QuickLogCard({ onLog, safeToSpend, envelopes }) {
       kind: 'envelope',
       remaining: envelope.remaining,
       over: envelope.over,
+      dayMode: envelope.dayMode,
+      dayCount: envelope.dayCount,
+      dailyAmount: envelope.dailyAmount,
     }))
     const used = new Set(
       envelopeOptions.map((option) => normalizeCategoryName(option.name)),
@@ -313,6 +431,7 @@ function QuickLogCard({ onLog, safeToSpend, envelopes }) {
       category: selected.name,
       envelopeId: selected.envelopeId,
       note: note.trim() || selected.name,
+      walletId: selectedWallet?.id || null,
     })
     setAmount(0)
     setNote('')
@@ -407,6 +526,41 @@ function QuickLogCard({ onLog, safeToSpend, envelopes }) {
           </div>
         </div>
 
+        {wallets.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-2 text-[10px] font-bold text-ink-500">Sumber dana</p>
+            <div className="flex flex-wrap gap-1.5">
+              {wallets.map((wallet) => {
+                const Icon = getWalletIcon(wallet.type)
+                const active = selectedWallet?.id === wallet.id
+                return (
+                  <button
+                    key={wallet.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSelectedWalletId(wallet.id)}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[9px] font-bold transition ${
+                      active
+                        ? 'border-emerald/30 bg-emerald/[0.07] text-white'
+                        : 'border-white/[0.06] bg-white/[0.025] text-ink-400 hover:border-white/15'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" style={{ color: wallet.color }} />
+                    <span>{wallet.name}</span>
+                    <span
+                      className={`font-tabular text-[8.5px] ${
+                        wallet.balance < 0 ? 'text-coral-soft' : 'text-ink-500'
+                      }`}
+                    >
+                      {formatRupiah(wallet.balance)}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
         <input
           type="text"
           value={note}
@@ -415,6 +569,22 @@ function QuickLogCard({ onLog, safeToSpend, envelopes }) {
           placeholder="Catatan (opsional) — mis. nasi goreng kantin"
           className="mt-3 w-full rounded-xl border border-white/[0.06] bg-[#0E1626] px-3.5 py-2.5 text-[11px] font-medium text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-emerald/30"
         />
+
+        {fromEnvelope && selected?.dayMode && selected.dailyAmount > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald/12 bg-emerald/[0.04] px-3 py-2">
+            <p className="flex items-center gap-1.5 text-[9px] font-semibold text-ink-400">
+              <CalendarDays className="h-3 w-3 text-emerald" />
+              {selected.dayCount} hari aktif · {formatRupiah(selected.dailyAmount)}/hari
+            </p>
+            <button
+              type="button"
+              onClick={() => setAmount(selected.dailyAmount)}
+              className="rounded-lg border border-emerald/25 bg-emerald/10 px-2 py-1 text-[8.5px] font-bold text-emerald-soft transition hover:bg-emerald/15"
+            >
+              Isi jatah harian
+            </button>
+          </div>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-start gap-1.5 text-[9.5px] font-medium text-ink-500">
@@ -621,6 +791,11 @@ function FixedBillsMini({ bills, fixedBills, envelopes, onToggle, onNavigate }) 
                       ? `Lewat ${formatRupiah(Math.abs(remaining))}`
                       : `Sisa ${formatRupiah(remaining)}`}
                   </span>
+                  {bill.dayMode && envelope?.dayCount > 0 && (
+                    <span className="text-emerald/80">
+                      {envelope.dayCount} hari · {formatRupiah(envelope.dailyAmount)}/hari
+                    </span>
+                  )}
                 </span>
               </span>
               <span className="font-tabular shrink-0 text-[10px] font-bold text-ink-400">
@@ -769,9 +944,13 @@ function RecentTransactions({ transactions, onNavigate }) {
       ) : (
         <div className="mt-2 divide-y divide-white/[0.045]">
           {recent.map((transaction) => {
-            const meta = EXPENSE_META[transaction.category] || EXPENSE_META[transaction.category] || EXPENSE_META.Wishlist
-            const Icon = meta?.icon || ReceiptText
             const isSaving = transaction.type === 'savings'
+            const isTransfer = transaction.type === 'transfer'
+            const meta =
+              EXPENSE_META[transaction.category] ||
+              EXPENSE_META[transaction.category] ||
+              EXPENSE_META.Wishlist
+            const Icon = meta?.icon || ReceiptText
             return (
               <div key={transaction.id} className="flex items-center gap-3 py-3">
                 <span
@@ -783,15 +962,25 @@ function RecentTransactions({ transactions, onNavigate }) {
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[11px] font-bold text-ink-100">{transaction.title}</p>
                   <p className="mt-0.5 text-[9.5px] font-medium text-ink-500">
-                    {transaction.category} · {formatShortDate(transaction.date)}, {formatTime(transaction.date)}
+                    {isTransfer
+                      ? `${transaction.walletName} → ${transaction.toWalletName}`
+                      : transaction.category}
+                    {!isTransfer && transaction.walletName
+                      ? ` · ${transaction.walletName}`
+                      : ''}{' '}
+                    · {formatShortDate(transaction.date)}, {formatTime(transaction.date)}
                   </p>
                 </div>
                 <p
                   className={`font-tabular shrink-0 text-[11px] font-extrabold ${
-                    isSaving ? 'text-emerald-soft' : 'text-ink-200'
+                    isSaving
+                      ? 'text-emerald-soft'
+                      : isTransfer
+                        ? 'text-indigo-soft'
+                        : 'text-ink-200'
                   }`}
                 >
-                  {isSaving ? '+' : '−'}
+                  {isSaving ? '+' : isTransfer ? '' : '−'}
                   {formatRupiah(transaction.amount)}
                 </p>
               </div>
@@ -806,10 +995,14 @@ function RecentTransactions({ transactions, onNavigate }) {
 export function Dashboard({
   state,
   finance,
+  wallets,
+  paydayWalletId,
   onLogExpense,
   onToggleBill,
   onOpenBonus,
   onEditPayday,
+  onPaydayIncome,
+  onTransfer,
   onNavigate,
 }) {
   const split = useMemo(
@@ -873,7 +1066,15 @@ export function Dashboard({
         </div>
       </div>
 
-      <div className="mt-6 grid gap-4 xl:grid-cols-12">
+      <WalletStrip
+        wallets={wallets}
+        paydayWalletId={paydayWalletId}
+        onPaydayIncome={onPaydayIncome}
+        onEditPayday={onEditPayday}
+        onTransfer={onTransfer}
+      />
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-12">
         <div className="xl:col-span-8">
           <SafeToSpendCard
             finance={finance}
@@ -892,6 +1093,8 @@ export function Dashboard({
             onLog={onLogExpense}
             safeToSpend={finance.safeToSpend}
             envelopes={finance.cycleEnvelopes}
+            wallets={wallets}
+            paydayWalletId={paydayWalletId}
           />
         </div>
         <div className="space-y-4 xl:col-span-5">
