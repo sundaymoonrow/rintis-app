@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   PiggyBank,
   Plus,
+  Settings2,
   Sparkles,
   Target,
   Trophy,
@@ -234,7 +235,7 @@ function BadgeCollection({ savings }) {
   )
 }
 
-export function SavingsPath({ state, onOpenBonus, onNavigate }) {
+export function SavingsPath({ state, onOpenBonus, onAdjustSavings, onNavigate }) {
   const overview = useMemo(() => getLevelOverview(state.savings), [state.savings])
   const current = overview.next || overview.current
   const nextUnlock = overview.next?.unlock || 'Semua fitur terbuka'
@@ -252,10 +253,20 @@ export function SavingsPath({ state, onOpenBonus, onNavigate }) {
             Setiap level adalah bukti kecil bahwa kamu bisa. Naikkan saldo, buka kemampuan baru.
           </p>
         </div>
-        <button type="button" onClick={onOpenBonus} className="btn-primary h-10 px-4 text-[11px]">
-          <Plus className="h-3.5 w-3.5" />
-          Tambah Bonus ke Path
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onAdjustSavings}
+            className="btn-secondary h-10 px-4 text-[11px]"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            Sesuaikan saldo
+          </button>
+          <button type="button" onClick={onOpenBonus} className="btn-primary h-10 px-4 text-[11px]">
+            <Plus className="h-3.5 w-3.5" />
+            Tambah Bonus ke Path
+          </button>
+        </div>
       </div>
 
       <section className="card relative mt-6 overflow-hidden bg-[radial-gradient(circle_at_85%_-10%,rgba(99,102,241,.18),transparent_42%),radial-gradient(circle_at_8%_120%,rgba(16,185,129,.12),transparent_44%)] p-5 sm:p-7">

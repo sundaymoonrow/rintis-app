@@ -13,6 +13,7 @@ import {
   Landmark,
   LineChart,
   LockKeyhole,
+  Pencil,
   Plus,
   Rocket,
   ShieldAlert,
@@ -136,7 +137,7 @@ function WishlistForm({ onAdd }) {
   )
 }
 
-function WishlistItem({ item, now, safeToSpend, onRemove, onSimulate, onBuy }) {
+function WishlistItem({ item, now, safeToSpend, onEdit, onRemove, onSimulate, onBuy }) {
   const remainingMs = item.createdAt + COOLDOWN_MS - now
   const countdown = formatCountdown(remainingMs)
   const ready = countdown.done
@@ -170,14 +171,24 @@ function WishlistItem({ item, now, safeToSpend, onRemove, onSimulate, onBuy }) {
                 Ditambahkan {formatShortDate(item.createdAt)}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onRemove(item.id)}
-              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-500 opacity-70 transition hover:bg-coral/10 hover:text-coral-soft sm:opacity-0 sm:group-hover:opacity-100"
-              aria-label={`Hapus ${item.name}`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => onEdit(item)}
+                className="grid h-7 w-7 place-items-center rounded-lg text-ink-500 opacity-70 transition hover:bg-white/[0.06] hover:text-white sm:opacity-0 sm:group-hover:opacity-100"
+                aria-label={`Edit ${item.name}`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemove(item.id)}
+                className="grid h-7 w-7 place-items-center rounded-lg text-ink-500 opacity-70 transition hover:bg-coral/10 hover:text-coral-soft sm:opacity-0 sm:group-hover:opacity-100"
+                aria-label={`Hapus ${item.name}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           <p className="font-tabular mt-2 text-xl font-extrabold tracking-tight text-white">
             {formatRupiah(item.price)}
@@ -281,7 +292,15 @@ function WishlistItem({ item, now, safeToSpend, onRemove, onSimulate, onBuy }) {
   )
 }
 
-function WishlistView({ state, finance, onAddWishlist, onRemoveWishlist, onSimulateWishlist, onBuyWishlist }) {
+function WishlistView({
+  state,
+  finance,
+  onAddWishlist,
+  onRemoveWishlist,
+  onEditWishlist,
+  onSimulateWishlist,
+  onBuyWishlist,
+}) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -381,6 +400,7 @@ function WishlistView({ state, finance, onAddWishlist, onRemoveWishlist, onSimul
                   item={item}
                   now={now}
                   safeToSpend={finance.safeToSpend}
+                  onEdit={onEditWishlist}
                   onRemove={onRemoveWishlist}
                   onSimulate={onSimulateWishlist}
                   onBuy={onBuyWishlist}
@@ -837,6 +857,7 @@ export function WishlistInvest({
   finance,
   onAddWishlist,
   onRemoveWishlist,
+  onEditWishlist,
   onSimulateWishlist,
   onBuyWishlist,
   onOpenBonus,
@@ -896,6 +917,7 @@ export function WishlistInvest({
             finance={finance}
             onAddWishlist={onAddWishlist}
             onRemoveWishlist={onRemoveWishlist}
+            onEditWishlist={onEditWishlist}
             onSimulateWishlist={onSimulateWishlist}
             onBuyWishlist={onBuyWishlist}
           />

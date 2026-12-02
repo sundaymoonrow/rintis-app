@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Filter,
   LockKeyhole,
+  Pencil,
   PiggyBank,
   ReceiptText,
   Search,
@@ -302,7 +303,14 @@ function CategoryBreakdown({ transactions, totalExpense, envelopeIndex }) {
   )
 }
 
-export function History({ state, finance, onToggleBill, onEditPayday, onNavigate }) {
+export function History({
+  state,
+  finance,
+  onToggleBill,
+  onEditPayday,
+  onEditTransaction,
+  onNavigate,
+}) {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
   const categoryUnlocked = state.savings >= 500_000
@@ -612,6 +620,14 @@ export function History({ state, finance, onToggleBill, onEditPayday, onNavigate
                       {isSaving ? '+' : isTransfer ? '' : '−'}
                       {formatRupiah(transaction.amount)}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => onEditTransaction(transaction)}
+                      aria-label={`Edit ${transaction.title}`}
+                      className="grid h-7 w-7 place-items-center rounded-lg text-ink-500 transition hover:bg-white/[0.06] hover:text-white"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               )

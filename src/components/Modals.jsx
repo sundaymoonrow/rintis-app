@@ -1,22 +1,29 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowRight,
+  ArrowUpRight,
+  CalendarClock,
   PartyPopper,
   PiggyBank,
   Plus,
   Sparkles,
   Star,
+  Trash2,
   Trophy,
   Wallet,
 } from 'lucide-react'
 import {
+  EXPENSE_META,
   LEVELS,
+  QUICK_CATEGORIES,
   formatRupiah,
   getLevelOverview,
   getWalletIcon,
+  normalizeCategoryName,
 } from '../lib/data'
 import { CurrencyInput, Modal, ProgressBar } from './ui'
 
@@ -277,8 +284,9 @@ export function PaydayIncomeModal({
   )
 }
 
-function WalletOption({ wallet, active, onPick, role }) {
+function WalletOption({ wallet, active, onPick, role, balance }) {
   const Icon = getWalletIcon(wallet.type)
+  const shownBalance = balance ?? wallet.balance
   return (
     <button
       type="button"
@@ -301,10 +309,10 @@ function WalletOption({ wallet, active, onPick, role }) {
         <span className="block truncate text-[10px] font-bold text-ink-100">{wallet.name}</span>
         <span
           className={`font-tabular mt-0.5 block text-[8.5px] font-semibold ${
-            wallet.balance < 0 ? 'text-coral-soft' : 'text-ink-500'
+            shownBalance < 0 ? 'text-coral-soft' : 'text-ink-500'
           }`}
         >
-          {formatRupiah(wallet.balance)}
+          {formatRupiah(shownBalance)}
         </span>
       </span>
     </button>
@@ -573,6 +581,790 @@ export function TransferModal({
           </p>
         </form>
       )}
+    </Modal>
+  )
+}
+
+const padNumber = (value) => String(value).padStart(2, '0')
+
+const toDateTimeInput = (value) => {
+  const date = value ? new Date(value) : new Date()
+  if (Number.isNaN(date.getTime())) return ''
+  return `${date.getFullYear()}-${padNumber(date.getMonth() + 1)}-${padNumber(
+    date.getDate(),
+  )}T${padNumber(date.getHours())}:${padNumber(date.getMinutes())}`
+}
+
+const fromDateTimeInput = (value) => {
+  const date = value ? new Date(value) : new Date()
+  return Number.isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString()
+}
+
+const buildExpenseOptions = (envelopes = [], currentCategory) => {
+  const envelopeOptions = envelopes.map((envelope) => ({
+    key: `env-${envelope.id}`,
+    name: envelope.name,
+    icon: envelope.icon,
+    color: envelope.color,
+    bg: envelope.bg,
+    envelopeId: envelope.id,
+  }))
+  const used = new Set(envelopeOptions.map((option) => normalizeCategoryName(option.name)))
+  const freeOptions = QUICK_CATEGORIES.filter(
+    (item) => !used.has(normalizeCategoryName(item.name)),
+  ).map((item) => ({
+    key: `free-${item.id}`,
+    name: item.name,
+    icon: item.icon,
+    color: item.color,
+    bg: item.bg,
+    envelopeId: null,
+  }))
+  const options = [...envelopeOptions, ...freeOptions]
+  if (
+    currentCategory &&
+    !options.some(
+      (option) => normalizeCategoryName(option.name) === normalizeCategoryName(currentCategory),
+    )
+  ) {
+    const meta = EXPENSE_META[currentCategory] || EXPENSE_META.Wishlist
+    options.push({
+      key: `cat-${normalizeCategoryName(currentCategory)}`,
+      name: currentCategory,
+      icon: meta.icon,
+      color: meta.color,
+      bg: meta.bg,
+      envelopeId: null,
+    })
+  }
+  return options
+}
+
+export function TransactionModal({
+  open,
+  onClose,
+  transaction,
+  wallets = [],
+  paydayWalletId,
+  envelopes = [],
+  savings = 0,
+  onSave,
+  onDelete,
+}) {
+  const type = transaction?.type || 'expense'
+  const [amount, setAmount] = useState(0)
+  const [title, setTitle] = useState('')
+  const [categoryKey, setCategoryKey] = useState('')
+  const [walletId, setWalletId] = useState('')
+  const [toWalletId, setToWalletId] = useState('')
+  const [date, setDate] = useState('')
+  const [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+
+  const options = useMemo(
+    () => (type === 'expense' ? buildExpenseOptions(envelopes, transaction?.category) : []),
+    [type, envelopes, transaction?.category],
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const tx = transaction
+    const preferred =
+      wallets.find((wallet) => wallet.id === tx?.walletId) ||
+      wallets.find((wallet) => wallet.id === paydayWalletId) ||
+      wallets[0]
+    const other =
+      wallets.find((wallet) => wallet.id === tx?.toWalletId) ||
+      wallets.find((wallet) => wallet.id !== preferred?.id) ||
+      wallets[1]
+    setAmount(tx?.amount || 0)
+    setTitle(tx?.title || '')
+    setWalletId(preferred?.id || '')
+    setToWalletId(other?.id || '')
+    const matchedKey = tx?.envelopeId
+      ? `env-${tx.envelopeId}`
+      : options.find(
+          (option) => normalizeCategoryName(option.name) === normalizeCategoryName(tx?.category),
+        )?.key
+    setCategoryKey(matchedKey || options[0]?.key || '')
+    setDate(toDateTimeInput(tx?.date || new Date().toISOString()))
+    setError('')
+    setConfirmDelete(false)
+    setSubmitting(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, transaction])
+
+  const effectiveBalances = useMemo(() => {
+    const map = new Map(wallets.map((wallet) => [wallet.id, wallet.balance]))
+    if (transaction) {
+      if (transaction.type === 'expense' && transaction.walletId) {
+        map.set(
+          transaction.walletId,
+          (map.get(transaction.walletId) ?? 0) + transaction.amount,
+        )
+      }
+      if (transaction.type === 'transfer') {
+        if (transaction.walletId) {
+          map.set(transaction.walletId, (map.get(transaction.walletId) ?? 0) + transaction.amount)
+        }
+        if (transaction.toWalletId) {
+          map.set(
+            transaction.toWalletId,
+            (map.get(transaction.toWalletId) ?? 0) - transaction.amount,
+          )
+        }
+      }
+    }
+    return map
+  }, [wallets, transaction])
+
+  const selectedOption = options.find((option) => option.key === categoryKey) || options[0]
+  const expenseWallet = wallets.find((wallet) => wallet.id === walletId) || wallets[0]
+  const expenseBalance = effectiveBalances.get(expenseWallet?.id) ?? 0
+  const expenseAfter = expenseBalance - amount
+
+  const from = wallets.find((wallet) => wallet.id === walletId) || wallets[0]
+  const to =
+    wallets.find((wallet) => wallet.id === toWalletId) ||
+    wallets.find((wallet) => wallet.id !== from?.id)
+  const fromBalance = effectiveBalances.get(from?.id) ?? 0
+  const toBalance = effectiveBalances.get(to?.id) ?? 0
+  const fromAfter = fromBalance - amount
+  const toAfter = toBalance + amount
+  const sameWallet = Boolean(from && to && from.id === to.id)
+  const insufficient = amount > fromBalance
+
+  const savingsBase = Math.max(
+    0,
+    (Number(savings) || 0) - (transaction?.type === 'savings' ? transaction.amount : 0),
+  )
+  const savingsAfter = savingsBase + amount
+
+  const pickFrom = (nextId) => {
+    if (nextId === toWalletId) setToWalletId(walletId)
+    setWalletId(nextId)
+    setError('')
+  }
+
+  const pickTo = (nextId) => {
+    if (nextId === walletId) setWalletId(toWalletId)
+    setToWalletId(nextId)
+    setError('')
+  }
+
+  const submit = (event) => {
+    event.preventDefault()
+    if (submitting) return
+    if (!amount || amount <= 0) {
+      setError('Isi nominal lebih dari nol.')
+      return
+    }
+    if (type === 'expense' && !selectedOption) {
+      setError('Pilih kategori pengeluaran dulu.')
+      return
+    }
+    if (type === 'transfer') {
+      if (!from || !to) {
+        setError('Butuh minimal dua wallet untuk transfer.')
+        return
+      }
+      if (sameWallet) {
+        setError('Pilih wallet tujuan yang berbeda.')
+        return
+      }
+      if (insufficient) {
+        setError(
+          `Saldo ${from.name} setelah koreksi cuma ${formatRupiah(Math.max(0, fromBalance))}.`,
+        )
+        return
+      }
+    }
+    if (type === 'savings' && savingsAfter < 0) {
+      setError('Saldo Path tidak boleh minus.')
+      return
+    }
+
+    const rawTitle = title.trim()
+    let resolvedTitle = rawTitle
+    if (type === 'expense') {
+      const auto =
+        transaction?.type === 'expense' &&
+        rawTitle === transaction.title &&
+        transaction.title === transaction.category
+      if (!rawTitle || auto) resolvedTitle = selectedOption?.name || ''
+    }
+    if (type === 'transfer') {
+      const auto =
+        transaction?.type === 'transfer' &&
+        rawTitle === transaction.title &&
+        transaction.title === `Transfer ${transaction.walletName} → ${transaction.toWalletName}`
+      if (!rawTitle || auto) resolvedTitle = from && to ? `Transfer ${from.name} → ${to.name}` : ''
+    }
+
+    setSubmitting(true)
+    onSave({
+      id: transaction?.id || null,
+      type,
+      amount,
+      title: resolvedTitle,
+      category: selectedOption?.name || transaction?.category || '',
+      envelopeId: selectedOption?.envelopeId ?? null,
+      walletId: type === 'expense' ? expenseWallet?.id || null : from?.id || null,
+      toWalletId: type === 'transfer' ? to?.id || null : null,
+      date: fromDateTimeInput(date),
+    })
+  }
+
+  const heading =
+    type === 'transfer'
+      ? {
+          eyebrow: 'Pindah saldo',
+          title: 'Ubah transfer',
+          description:
+            'Koreksi nominal, wallet, atau tanggal. Saldo asal dan tujuan dihitung ulang dengan tepat.',
+          icon: ArrowLeftRight,
+          tone: 'border-indigo/20 bg-indigo/10 text-indigo-soft',
+        }
+      : type === 'savings'
+        ? {
+            eyebrow: 'Tabungan',
+            title: 'Ubah tabungan',
+            description:
+              'Perubahan nominal akan menyesuaikan saldo Savings Path dan riwayatmu.',
+            icon: PiggyBank,
+            tone: 'border-emerald/20 bg-emerald/10 text-emerald-soft',
+          }
+        : {
+            eyebrow: 'Pengeluaran',
+            title: 'Ubah pengeluaran',
+            description:
+              'Perubahan akan mengoreksi saldo wallet dan kategori secara otomatis.',
+            icon: ArrowUpRight,
+            tone: 'border-coral/20 bg-coral/10 text-coral-soft',
+          }
+  const HeadingIcon = heading.icon
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      maxWidth="max-w-md"
+      className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-h-[calc(100dvh-3rem)]"
+    >
+      <div className="flex items-start gap-3 pr-7">
+        <span
+          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${heading.tone}`}
+        >
+          <HeadingIcon className="h-5 w-5" />
+        </span>
+        <div>
+          <p className="eyebrow">{heading.eyebrow}</p>
+          <h2 className="mt-1.5 font-display text-xl font-bold tracking-tight text-white">
+            {heading.title}
+          </h2>
+          <p className="mt-1 text-[10.5px] leading-relaxed text-ink-400">{heading.description}</p>
+        </div>
+      </div>
+
+      <form onSubmit={submit} className="mt-5">
+        <label htmlFor="tx-amount" className="mb-2 block text-[10px] font-bold text-ink-400">
+          Nominal
+        </label>
+        <CurrencyInput
+          id="tx-amount"
+          value={amount}
+          onChange={(value) => {
+            setAmount(value)
+            setError('')
+          }}
+          ariaLabel="Nominal transaksi"
+          placeholder="25.000"
+          autoFocus
+        />
+
+        {type === 'expense' && (
+          <>
+            <div className="mt-4">
+              <p className="mb-2 text-[10px] font-bold text-ink-500">Kategori</p>
+              {options.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-white/[0.1] px-3 py-2.5 text-[9.5px] text-ink-500">
+                  Belum ada kategori. Tambahkan pos lewat Atur Uang Saku.
+                </p>
+              ) : (
+                <div className="grid max-h-44 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {options.map((option) => {
+                    const Icon = option.icon
+                    const active = selectedOption?.key === option.key
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setCategoryKey(option.key)
+                          setError('')
+                        }}
+                        className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition ${
+                          active
+                            ? 'border-emerald/35 bg-emerald/[0.08]'
+                            : 'border-white/[0.06] bg-white/[0.025] hover:border-white/15'
+                        }`}
+                      >
+                        <span
+                          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg"
+                          style={{ backgroundColor: option.bg, color: option.color }}
+                        >
+                          <Icon className="h-3 w-3" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-ink-100">
+                          {option.name}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4">
+              <p className="mb-2 text-[10px] font-bold text-ink-500">Bayar dari wallet</p>
+              {wallets.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-white/[0.1] px-3 py-2.5 text-[9.5px] text-ink-500">
+                  Belum ada wallet. Tambahkan lewat Atur Uang Saku.
+                </p>
+              ) : (
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {wallets.map((wallet) => (
+                    <WalletOption
+                      key={wallet.id}
+                      wallet={wallet}
+                      active={expenseWallet?.id === wallet.id}
+                      onPick={setWalletId}
+                      role="Bayar"
+                      balance={effectiveBalances.get(wallet.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <input
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={60}
+              placeholder="Judul transaksi (opsional)"
+              className="mt-3 w-full rounded-xl border border-white/[0.06] bg-[#0E1626] px-3.5 py-2.5 text-[11px] font-medium text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-emerald/30"
+            />
+          </>
+        )}
+
+        {type === 'transfer' && (
+          <>
+            <div className="mt-4 flex items-center justify-between">
+              <p className="text-[10px] font-bold text-ink-500">Dari wallet</p>
+              <span className="font-tabular text-[8.5px] font-semibold text-ink-500">
+                Tersedia {formatRupiah(Math.max(0, fromBalance))}
+              </span>
+            </div>
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+              {wallets.map((wallet) => (
+                <WalletOption
+                  key={wallet.id}
+                  wallet={wallet}
+                  active={from?.id === wallet.id}
+                  onPick={pickFrom}
+                  role="Dari"
+                  balance={effectiveBalances.get(wallet.id)}
+                />
+              ))}
+            </div>
+
+            <div className="my-2.5 flex items-center gap-2">
+              <span className="h-px flex-1 bg-white/[0.06]" />
+              <span className="grid h-7 w-7 place-items-center rounded-full border border-white/[0.08] bg-white/[0.03] text-ink-400">
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+              </span>
+              <span className="h-px flex-1 bg-white/[0.06]" />
+            </div>
+
+            <p className="text-[10px] font-bold text-ink-500">Ke wallet</p>
+            <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+              {wallets.map((wallet) => (
+                <WalletOption
+                  key={wallet.id}
+                  wallet={wallet}
+                  active={to?.id === wallet.id}
+                  onPick={pickTo}
+                  role="Ke"
+                  balance={effectiveBalances.get(wallet.id)}
+                />
+              ))}
+            </div>
+
+            <input
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={48}
+              placeholder="Catatan (opsional)"
+              className="mt-3 w-full rounded-xl border border-white/[0.06] bg-[#0E1626] px-3.5 py-2.5 text-[11px] font-medium text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-indigo/30"
+            />
+
+            {from && to && (
+              <div className="mt-3 rounded-2xl border border-white/[0.06] bg-[#0B1220] p-3.5">
+                <div className="flex items-center justify-between gap-3 text-[9px] font-semibold">
+                  <span className="min-w-0 truncate text-ink-400">
+                    {from.name} setelah transfer
+                  </span>
+                  <span
+                    className={`font-tabular shrink-0 ${
+                      fromAfter < 0 ? 'text-coral-soft' : 'text-ink-200'
+                    }`}
+                  >
+                    {formatRupiah(fromAfter)}
+                  </span>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-3 text-[9px] font-semibold">
+                  <span className="min-w-0 truncate text-ink-400">
+                    {to.name} setelah menerima
+                  </span>
+                  <span className="font-tabular shrink-0 text-indigo-soft">
+                    {formatRupiah(toAfter)}
+                  </span>
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-3">
+                  <span className="text-[9px] font-bold text-ink-300">Total uang tetap</span>
+                  <span className="font-tabular text-[11px] font-extrabold text-white">
+                    {formatRupiah(fromBalance + toBalance)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {type === 'savings' && (
+          <>
+            <input
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={60}
+              placeholder="Judul tabungan (opsional)"
+              className="mt-3 w-full rounded-xl border border-white/[0.06] bg-[#0E1626] px-3.5 py-2.5 text-[11px] font-medium text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-emerald/30"
+            />
+            <div className="mt-3 rounded-2xl border border-white/[0.06] bg-[#0B1220] p-3.5">
+              <div className="flex items-center justify-between text-[9px] font-semibold">
+                <span className="text-ink-400">Saldo Path sekarang</span>
+                <span className="font-tabular text-ink-200">{formatRupiah(savingsBase)}</span>
+              </div>
+              <div className="mt-2 flex items-center justify-between text-[9px] font-semibold">
+                <span className="text-ink-400">Setelah perubahan</span>
+                <span
+                  className={`font-tabular ${
+                    savingsAfter < 0 ? 'text-coral-soft' : 'text-emerald-soft'
+                  }`}
+                >
+                  {formatRupiah(savingsAfter)}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className="mt-4">
+          <label htmlFor="tx-date" className="mb-2 block text-[10px] font-bold text-ink-400">
+            Tanggal & waktu
+          </label>
+          <div className="relative">
+            <CalendarClock className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-500" />
+            <input
+              id="tx-date"
+              type="datetime-local"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              style={{ colorScheme: 'dark' }}
+              className="w-full rounded-xl border border-white/[0.06] bg-[#0E1626] py-2.5 pl-9 pr-3 text-[11px] font-medium text-ink-100 outline-none transition focus:border-indigo/30"
+            />
+          </div>
+        </div>
+
+        {type === 'expense' && selectedOption && (
+          <div className="mt-3 rounded-2xl border border-white/[0.06] bg-[#0B1220] p-3.5">
+            <div className="flex items-center justify-between gap-3 text-[9px] font-semibold">
+              <span className="min-w-0 truncate text-ink-400">
+                {selectedOption.name} · kategori
+              </span>
+              <span className="font-tabular shrink-0 text-ink-200">
+                {selectedOption.envelopeId ? 'Saldo pos' : 'Jatah bebas'}
+              </span>
+            </div>
+            {expenseWallet && (
+              <div className="mt-2 flex items-center justify-between gap-3 text-[9px] font-semibold">
+                <span className="min-w-0 truncate text-ink-400">
+                  {expenseWallet.name} setelah transaksi
+                </span>
+                <span
+                  className={`font-tabular shrink-0 ${
+                    expenseAfter < 0 ? 'text-coral-soft' : 'text-ink-200'
+                  }`}
+                >
+                  {formatRupiah(expenseAfter)}
+                </span>
+              </div>
+            )}
+            <p className="mt-2 text-[8.5px] font-medium leading-relaxed text-ink-600">
+              Saldo pos dihitung otomatis dari nominal transaksi. Transaksi tanpa pos memakai
+              jatah bebas mingguan.
+            </p>
+          </div>
+        )}
+
+        {error && <p className="mt-2 text-[10px] font-semibold text-coral-soft">{error}</p>}
+        {!error && type === 'transfer' && insufficient && (
+          <p className="mt-2 flex items-center gap-1.5 text-[10px] font-semibold text-coral-soft">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Saldo {from?.name || 'wallet'} tidak cukup untuk nominal ini.
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="btn-primary mt-4 w-full py-3 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Simpan Perubahan
+        </button>
+
+        {transaction && (
+          <div className="mt-3 border-t border-white/[0.06] pt-3">
+            {confirmDelete ? (
+              <div className="rounded-xl border border-coral/20 bg-coral/[0.05] p-3">
+                <p className="text-[9.5px] font-semibold leading-relaxed text-coral-soft">
+                  Hapus transaksi ini? Saldo wallet
+                  {type === 'savings' ? ' dan Path' : ''} serta kategori akan dikoreksi otomatis.
+                </p>
+                <div className="mt-2.5 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="btn-secondary flex-1 py-2 text-[10px]"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubmitting(true)
+                      onDelete(transaction.id)
+                    }}
+                    disabled={submitting}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-coral px-3 py-2 text-[10px] font-bold text-white transition hover:bg-coral/90 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Ya, hapus
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-coral/20 bg-coral/[0.04] px-3 py-2 text-[10px] font-bold text-coral-soft transition hover:bg-coral/10"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Hapus transaksi
+              </button>
+            )}
+          </div>
+        )}
+      </form>
+    </Modal>
+  )
+}
+
+export function SavingsAdjustModal({ open, onClose, savings = 0, onConfirm }) {
+  const [amount, setAmount] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    setAmount(savings)
+    setError('')
+  }, [open, savings])
+
+  const delta = amount - savings
+  const submit = (event) => {
+    event.preventDefault()
+    if (amount < 0) {
+      setError('Saldo Path tidak boleh minus.')
+      return
+    }
+    if (amount === savings) {
+      setError('Saldo belum berubah.')
+      return
+    }
+    onConfirm(amount)
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} maxWidth="max-w-md">
+      <div className="flex items-start gap-3 pr-7">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-emerald/20 bg-emerald/10 text-emerald-soft">
+          <PiggyBank className="h-5 w-5" />
+        </span>
+        <div>
+          <p className="eyebrow">Koreksi saldo</p>
+          <h2 className="mt-1.5 font-display text-xl font-bold tracking-tight text-white">
+            Sesuaikan saldo Path
+          </h2>
+          <p className="mt-1 text-[10.5px] leading-relaxed text-ink-400">
+            Samakan saldo tabungan dengan uang yang benar-benar kamu sisihkan.
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={submit} className="mt-5">
+        <div className="rounded-2xl border border-white/[0.06] bg-[#0B1220] p-3.5">
+          <div className="flex items-center justify-between text-[9px] font-semibold">
+            <span className="text-ink-500">Saldo Path saat ini</span>
+            <span className="font-tabular text-ink-200">{formatRupiah(savings)}</span>
+          </div>
+        </div>
+
+        <label htmlFor="savings-amount" className="mb-2 mt-4 block text-[10px] font-bold text-ink-400">
+          Saldo baru
+        </label>
+        <CurrencyInput
+          id="savings-amount"
+          value={amount}
+          onChange={(value) => {
+            setAmount(value)
+            setError('')
+          }}
+          ariaLabel="Saldo Path baru"
+          placeholder="0"
+          autoFocus
+        />
+
+        <div className="mt-3 flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
+          <span className="text-[9.5px] font-semibold text-ink-400">
+            {delta === 0 ? 'Belum ada perubahan' : delta > 0 ? 'Menambah saldo' : 'Mengurangi saldo'}
+          </span>
+          <span
+            className={`font-tabular text-[11px] font-extrabold ${
+              delta > 0 ? 'text-emerald-soft' : delta < 0 ? 'text-coral-soft' : 'text-ink-400'
+            }`}
+          >
+            {delta > 0 ? '+' : delta < 0 ? '−' : ''}
+            {formatRupiah(Math.abs(delta))}
+          </span>
+        </div>
+
+        {error && <p className="mt-2 text-[10px] font-semibold text-coral-soft">{error}</p>}
+
+        <button
+          type="submit"
+          disabled={amount === savings}
+          className="btn-primary mt-4 w-full py-3 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <PiggyBank className="h-4 w-4" />
+          Simpan Saldo Path
+        </button>
+        <p className="mt-2.5 text-center text-[9px] font-medium text-ink-600">
+          Koreksi ini tidak dihitung sebagai pengeluaran dan tidak mengubah wallet.
+        </p>
+      </form>
+    </Modal>
+  )
+}
+
+export function WishlistEditModal({ open, item, onClose, onConfirm }) {
+  const [name, setName] = useState('')
+  const [price, setPrice] = useState(0)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!open || !item) return
+    setName(item.name)
+    setPrice(item.price)
+    setError('')
+  }, [open, item])
+
+  const submit = (event) => {
+    event.preventDefault()
+    if (!name.trim()) {
+      setError('Nama barang tidak boleh kosong.')
+      return
+    }
+    if (!price || price <= 0) {
+      setError('Isi harga barang lebih dari nol.')
+      return
+    }
+    onConfirm({
+      id: item.id,
+      name: name.trim(),
+      price,
+      createdAt: item.createdAt,
+    })
+  }
+
+  return (
+    <Modal open={open} onClose={onClose} maxWidth="max-w-md">
+      <div className="flex items-start gap-3 pr-7">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-gold/20 bg-gold/10 text-gold-soft">
+          <Sparkles className="h-5 w-5" />
+        </span>
+        <div>
+          <p className="eyebrow">Wishlist</p>
+          <h2 className="mt-1.5 font-display text-xl font-bold tracking-tight text-white">
+            Ubah barang wishlist
+          </h2>
+          <p className="mt-1 text-[10.5px] leading-relaxed text-ink-400">
+            Perbarui nama atau harga. Cooldown 48 jam tetap berjalan.
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={submit} className="mt-5">
+        <label htmlFor="wishlist-name" className="mb-2 block text-[10px] font-bold text-ink-400">
+          Nama barang
+        </label>
+        <input
+          id="wishlist-name"
+          type="text"
+          value={name}
+          onChange={(event) => {
+            setName(event.target.value)
+            setError('')
+          }}
+          maxLength={60}
+          placeholder="Contoh: Headphone baru"
+          className="w-full rounded-xl border border-white/[0.06] bg-[#0E1626] px-3.5 py-2.5 text-[11px] font-medium text-ink-100 outline-none transition placeholder:text-ink-600 focus:border-gold/30"
+        />
+
+        <label htmlFor="wishlist-price" className="mb-2 mt-4 block text-[10px] font-bold text-ink-400">
+          Harga
+        </label>
+        <CurrencyInput
+          id="wishlist-price"
+          value={price}
+          onChange={(value) => {
+            setPrice(value)
+            setError('')
+          }}
+          ariaLabel="Harga wishlist"
+          placeholder="150.000"
+        />
+
+        {error && <p className="mt-2 text-[10px] font-semibold text-coral-soft">{error}</p>}
+
+        <button type="submit" className="btn-primary mt-4 w-full py-3">
+          Simpan Perubahan
+        </button>
+      </form>
     </Modal>
   )
 }

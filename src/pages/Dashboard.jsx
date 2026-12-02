@@ -12,6 +12,7 @@ import {
   Flame,
   Gift,
   Info,
+  Pencil,
   PiggyBank,
   Plus,
   ReceiptText,
@@ -910,7 +911,7 @@ function WeeklyChart({ transactions, weekInfo, weeklyBudget }) {
   )
 }
 
-function RecentTransactions({ transactions, onNavigate }) {
+function RecentTransactions({ transactions, onNavigate, onEdit }) {
   const recent = [...transactions]
     .sort((a, b) => new Date(b.date) - new Date(a.date))
     .slice(0, 4)
@@ -983,6 +984,14 @@ function RecentTransactions({ transactions, onNavigate }) {
                   {isSaving ? '+' : isTransfer ? '' : '−'}
                   {formatRupiah(transaction.amount)}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => onEdit(transaction)}
+                  aria-label={`Edit ${transaction.title}`}
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-ink-500 transition hover:bg-white/[0.06] hover:text-white"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
               </div>
             )
           })}
@@ -1003,6 +1012,7 @@ export function Dashboard({
   onEditPayday,
   onPaydayIncome,
   onTransfer,
+  onEditTransaction,
   onNavigate,
 }) {
   const split = useMemo(
@@ -1111,7 +1121,11 @@ export function Dashboard({
 
       <div className="mt-4 grid gap-4 xl:grid-cols-12">
         <div className="xl:col-span-7">
-          <RecentTransactions transactions={state.transactions} onNavigate={() => onNavigate('history')} />
+          <RecentTransactions
+            transactions={state.transactions}
+            onNavigate={() => onNavigate('history')}
+            onEdit={onEditTransaction}
+          />
         </div>
         <div className="xl:col-span-5">
           <WeeklyChart

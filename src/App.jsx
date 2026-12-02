@@ -19,7 +19,15 @@ import {
 } from './lib/data'
 import { NAV_ITEMS, Sidebar, MobileHeader, BottomNav } from './components/Layout'
 import { PaydayPlanner } from './components/PaydayPlanner'
-import { BonusModal, LevelUpModal, PaydayIncomeModal, TransferModal } from './components/Modals'
+import {
+  BonusModal,
+  LevelUpModal,
+  PaydayIncomeModal,
+  SavingsAdjustModal,
+  TransactionModal,
+  TransferModal,
+  WishlistEditModal,
+} from './components/Modals'
 import { Toast } from './components/ui'
 import { Dashboard } from './pages/Dashboard'
 import { SavingsPath } from './pages/SavingsPath'
@@ -69,6 +77,9 @@ export default function App() {
   const [incomeOpen, setIncomeOpen] = useState(false)
   const [transferOpen, setTransferOpen] = useState(false)
   const [bonusOpen, setBonusOpen] = useState(false)
+  const [editingTransaction, setEditingTransaction] = useState(null)
+  const [editingWishlist, setEditingWishlist] = useState(null)
+  const [savingsEditOpen, setSavingsEditOpen] = useState(false)
   const [levelUp, setLevelUp] = useState(null)
   const [toast, setToast] = useState(null)
   const toastTimer = useRef(null)
@@ -459,6 +470,202 @@ export default function App() {
     )
   }
 
+  const saveTransaction = (payload) => {
+    const old = payload.id
+      ? state.transactions.find((transaction) => transaction.id === payload.id)
+      : null
+    const amount = Math.round(Number(payload.amount) || 0)
+    if (amount <= 0) {
+      notify('Nominal transaksi harus lebih dari nol.', 'warning')
+      return
+    }
+    const date = payload.date || new Date().toISOString()
+
+    const balanceOf = (walletId) => {
+      let balance = state.wallets.find((wallet) => wallet.id === walletId)?.balance ?? 0
+      if (!old) return balance
+      if (old.type === 'expense' && old.walletId === walletId) balance += old.amount
+      if (old.type === 'transfer') {
+        if (old.walletId === walletId) balance += old.amount
+        if (old.toWalletId === walletId) balance -= old.amount
+      }
+      return balance
+    }
+
+    let next
+    if (payload.type === 'transfer') {
+      const from = state.wallets.find((wallet) => wallet.id === payload.walletId)
+      const to = state.wallets.find((wallet) => wallet.id === payload.toWalletId)
+      if (!from || !to || from.id === to.id) {
+        notify('Transfer butuh dua wallet yang berbeda.', 'warning')
+        return
+      }
+      const available = balanceOf(from.id)
+      if (amount > available) {
+        notify(
+          `Saldo ${from.name} setelah koreksi cuma ${formatRupiah(Math.max(0, available))}.`,
+          'warning',
+        )
+        return
+      }
+      next = {
+        id: old?.id || uid(),
+        type: 'transfer',
+        title: payload.title?.trim() || `Transfer ${from.name} → ${to.name}`,
+        category: 'Transfer',
+        walletId: from.id,
+        walletName: from.name,
+        toWalletId: to.id,
+        toWalletName: to.name,
+        amount,
+        date,
+      }
+    } else if (payload.type === 'savings') {
+      const base = state.savings - (old?.type === 'savings' ? old.amount : 0)
+      if (base + amount < 0) {
+        notify('Saldo Path tidak boleh minus.', 'warning')
+        return
+      }
+      next = {
+        id: old?.id || uid(),
+        type: 'savings',
+        title: payload.title?.trim() || old?.title || 'Bonus ke Savings Path',
+        category: 'Bonus',
+        amount,
+        date,
+      }
+    } else {
+      const envelope = payload.envelopeId
+        ? finance.cycleEnvelopes.find((item) => item.id === payload.envelopeId)
+        : null
+      const wallet =
+        state.wallets.find((wallet) => wallet.id === payload.walletId) ||
+        state.wallets.find((wallet) => wallet.id === state.paydayWalletId) ||
+        state.wallets[0]
+      const category = envelope?.name || payload.category || 'Lainnya'
+      next = {
+        id: old?.id || uid(),
+        type: 'expense',
+        title: payload.title?.trim() || category,
+        category,
+        envelopeId: envelope?.id || null,
+        walletId: wallet?.id || null,
+        walletName: wallet?.name || '',
+        amount,
+        date,
+      }
+    }
+
+    const deltas = new Map()
+    const addDelta = (walletId, value) => {
+      if (!walletId || !value) return
+      deltas.set(walletId, (deltas.get(walletId) || 0) + value)
+    }
+
+    if (old?.type === 'expense') addDelta(old.walletId, old.amount)
+    if (old?.type === 'transfer') {
+      addDelta(old.walletId, old.amount)
+      addDelta(old.toWalletId, -old.amount)
+    }
+    if (next.type === 'expense') addDelta(next.walletId, -next.amount)
+    if (next.type === 'transfer') {
+      addDelta(next.walletId, -next.amount)
+      addDelta(next.toWalletId, next.amount)
+    }
+
+    setState((previous) => {
+      let nextSavings = previous.savings
+      if (old?.type === 'savings') nextSavings -= old.amount
+      if (next.type === 'savings') nextSavings += next.amount
+      return {
+        ...previous,
+        savings: Math.max(0, nextSavings),
+        wallets: previous.wallets.map((wallet) =>
+          deltas.has(wallet.id)
+            ? { ...wallet, balance: wallet.balance + deltas.get(wallet.id) }
+            : wallet,
+        ),
+        transactions: old
+          ? previous.transactions.map((transaction) =>
+              transaction.id === old.id ? next : transaction,
+            )
+          : [next, ...previous.transactions],
+      }
+    })
+
+    setEditingTransaction(null)
+    notify(
+      old
+        ? 'Transaksi diperbarui. Saldo wallet dan kategori sudah dikoreksi.'
+        : 'Transaksi berhasil dicatat.',
+    )
+  }
+
+  const deleteTransaction = (id) => {
+    const transaction = state.transactions.find((item) => item.id === id)
+    if (!transaction) return
+
+    setState((previous) => {
+      const deltas = new Map()
+      const addDelta = (walletId, value) => {
+        if (!walletId || !value) return
+        deltas.set(walletId, (deltas.get(walletId) || 0) + value)
+      }
+      if (transaction.type === 'expense') addDelta(transaction.walletId, transaction.amount)
+      if (transaction.type === 'transfer') {
+        addDelta(transaction.walletId, transaction.amount)
+        addDelta(transaction.toWalletId, -transaction.amount)
+      }
+      const nextSavings =
+        transaction.type === 'savings'
+          ? Math.max(0, previous.savings - transaction.amount)
+          : previous.savings
+      return {
+        ...previous,
+        savings: nextSavings,
+        wallets: previous.wallets.map((wallet) =>
+          deltas.has(wallet.id)
+            ? { ...wallet, balance: wallet.balance + deltas.get(wallet.id) }
+            : wallet,
+        ),
+        transactions: previous.transactions.filter((item) => item.id !== id),
+      }
+    })
+
+    setEditingTransaction(null)
+    notify('Transaksi dihapus. Saldo terkait sudah dikoreksi.', 'info')
+  }
+
+  const updateWishlist = ({ id, name, price }) => {
+    const value = Math.max(0, Math.round(Number(price) || 0))
+    setState((previous) => ({
+      ...previous,
+      wishlist: previous.wishlist.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              name: String(name || '').trim() || item.name,
+              price: value,
+            }
+          : item,
+      ),
+    }))
+    setEditingWishlist(null)
+    notify('Wishlist diperbarui.', 'info')
+  }
+
+  const adjustSavings = (nextBalance) => {
+    const value = Math.max(0, Math.round(Number(nextBalance) || 0))
+    const delta = value - state.savings
+    setState((previous) => ({ ...previous, savings: value }))
+    setSavingsEditOpen(false)
+    if (delta > 0) {
+      notify(`Saldo Path ditambah ${formatRupiah(delta)}.`)
+    } else if (delta < 0) {
+      notify(`Saldo Path dikurangi ${formatRupiah(Math.abs(delta))}.`, 'info')
+    }
+  }
+
   const savingsOverview = useMemo(() => getLevelOverview(state.savings), [state.savings])
   const walletTotal = useMemo(() => getWalletTotal(state.wallets), [state.wallets])
 
@@ -475,6 +682,7 @@ export default function App() {
         onEditPayday={() => setPaydayOpen(true)}
         onPaydayIncome={() => setIncomeOpen(true)}
         onTransfer={() => setTransferOpen(true)}
+        onEditTransaction={setEditingTransaction}
         onNavigate={handleNavigate}
       />
     ),
@@ -482,6 +690,7 @@ export default function App() {
       <SavingsPath
         state={state}
         onOpenBonus={() => setBonusOpen(true)}
+        onAdjustSavings={() => setSavingsEditOpen(true)}
         onNavigate={handleNavigate}
       />
     ),
@@ -491,6 +700,7 @@ export default function App() {
         finance={finance}
         onToggleBill={toggleBill}
         onEditPayday={() => setPaydayOpen(true)}
+        onEditTransaction={setEditingTransaction}
         onNavigate={handleNavigate}
       />
     ),
@@ -500,6 +710,7 @@ export default function App() {
         finance={finance}
         onAddWishlist={addWishlist}
         onRemoveWishlist={removeWishlist}
+        onEditWishlist={setEditingWishlist}
         onSimulateWishlist={simulateWishlist}
         onBuyWishlist={buyWishlist}
         onOpenBonus={() => setBonusOpen(true)}
@@ -574,6 +785,32 @@ export default function App() {
         wallets={state.wallets}
         paydayWalletId={state.paydayWalletId}
         onConfirm={transferWallet}
+      />
+
+      <TransactionModal
+        open={Boolean(editingTransaction)}
+        transaction={editingTransaction}
+        onClose={() => setEditingTransaction(null)}
+        wallets={state.wallets}
+        paydayWalletId={state.paydayWalletId}
+        envelopes={finance.cycleEnvelopes}
+        savings={state.savings}
+        onSave={saveTransaction}
+        onDelete={deleteTransaction}
+      />
+
+      <SavingsAdjustModal
+        open={savingsEditOpen}
+        onClose={() => setSavingsEditOpen(false)}
+        savings={state.savings}
+        onConfirm={adjustSavings}
+      />
+
+      <WishlistEditModal
+        open={Boolean(editingWishlist)}
+        item={editingWishlist}
+        onClose={() => setEditingWishlist(null)}
+        onConfirm={updateWishlist}
       />
 
       <BonusModal
